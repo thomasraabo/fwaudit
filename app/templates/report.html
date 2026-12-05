@@ -21,6 +21,29 @@
 </div>
 {% endif %}
 
+<section class="cover">
+  <img class="clogo" src="{{ BRAND.logo_white }}" alt="{{ BRAND.name }}">
+  <div class="cbody">
+    <div class="eyebrow">Firewall-audit · {{ today_long }}</div>
+    <h1>Firewall-audit og<br><span>NIS2-vurdering</span></h1>
+    <p class="clead">Gennemgang af {{ meta.device or ov.model or 'FortiGate' }}{% if ov.model %} ({{ ov.model }}, FortiOS {{ ov.version }}){% endif %}
+      mod Fortinets best practice og NIS2 artikel 21{% if meta.customer %} for {{ meta.customer }}{% endif %}.</p>
+    <dl class="cmeta">
+      <dt>Udarbejdet for</dt><dd>{{ meta.customer or '-' }}</dd>
+      <dt>Udarbejdet af</dt><dd>{{ BRAND.company }}{% if meta.consultant %} · {{ meta.consultant }}{% endif %}</dd>
+      <dt>Enhed</dt><dd>{{ meta.device or '-' }}{% if ov.model %} · {{ ov.model }} · FortiOS {{ ov.version }}{% endif %}</dd>
+      <dt>Samlet vurdering</dt><dd>Karakter {{ a.grade }} · {{ a.score }}/100 · {{ counts.critical }} kritiske, {{ counts.high }} høje fund</dd>
+      <dt>Dokument</dt><dd>Firewall-audit{% if meta.change %} · {{ meta.change }}{% endif %}</dd>
+    </dl>
+  </div>
+  <div class="clegal">{{ BRAND.legal }} · {{ today_long }}</div>
+</section>
+<style>
+@page { @bottom-left { content: "{{ (BRAND.name ~ ' · ' ~ (meta.customer or 'Firewall-audit') ~ ' · Firewall-audit · ' ~ today_long)|replace('"', "'")|replace('\\', '') }}"; font: 8pt Arial, sans-serif; color: #677887; }
+        @bottom-right { content: "{{ BRAND.web }} · Side " counter(page) " / " counter(pages); font: 8pt Arial, sans-serif; color: #ff6900; } }
+@page :first { @bottom-left { content: none; } @bottom-right { content: none; } }
+</style>
+
 <section class="head card">
   <div class="headinfo">
     <h1>Firewall-audit</h1>
@@ -47,6 +70,16 @@
   <div class="score grade-{{ a.grade }}">
     <div class="g">{{ a.grade }}</div><div class="n">{{ a.score }}/100</div>
   </div>
+</section>
+
+<div class="eyebrow dark">Ledelsesoverblik</div>
+<section class="exec">
+  <div><h4>Samlet vurdering</h4><p>Karakter {{ a.grade }} ({{ a.score }}/100). {{ counts.critical }} kritiske, {{ counts.high }} høje og
+    {{ counts.medium }} middel fund på tværs af {{ a.results|selectattr('status', 'equalto', 'fail')|list|length }} af
+    {{ a.results|rejectattr('status', 'equalto', 'skip')|list|length }} kontroller.</p></div>
+  <div><h4>Vigtigste risici</h4><ul>{% for f in top[:3] %}<li>{{ f.title }}</li>{% else %}<li>Ingen væsentlige fund.</li>{% endfor %}</ul></div>
+  <div><h4>Afgrænsning</h4><p>Vurderingen bygger alene på konfigurationen{% if a.hits %} og hitcounts{% endif %}. Trafik, processer,
+    fysisk sikkerhed og organisatoriske NIS2-krav er ikke vurderet.</p></div>
 </section>
 
 <section class="counts">

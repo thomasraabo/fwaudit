@@ -5,6 +5,13 @@ og versionerne følger [Semantic Versioning](https://semver.org).
 
 ## [Ikke udgivet]
 
+## [1.1.0] - 2026-12-05
+
+### Tilføjet
+- NetNordic-branding: logo, farver (navy og orange) og Arial i hele toolet.
+- Rapporten har en forside i NetNordic-stil, et ledelsesoverblik i tre kolonner og en sidefod med sidetal, når den
+  printes til PDF.
+
 ## [1.0.0] - 2026-12-05
 
 ### Tilføjet

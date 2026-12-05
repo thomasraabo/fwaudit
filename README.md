@@ -46,7 +46,7 @@ Tjeklisten viser også, hvad der er bestået.
 - Status pr. fund (Åben, Rettes, Accepteret risiko, Ikke relevant) og en note. Accepterede risici kommer med i
   rapporten med begrundelse, men ikke i ændringerne.
 - Sammenligning med en tidligere config: hvad er rettet, og hvad er nyt.
-- Eksport: rapport (HTML, print til PDF), CSV til tickets, JSON til arkiv.
+- Eksport: rapport i NetNordic-design (HTML, print til PDF med forside og sidetal), CSV til tickets, JSON til arkiv.
 - Collector-script, der henter config og hitcounts direkte fra firewallen (se nedenfor).
 
 ## Fortrolighed
@@ -134,5 +134,6 @@ docker compose --profile test run --rm --build test
 - `app/ai.py` og `app/anonymize.py`: OpenRouter og anonymisering.
 - `app/hitcounts.py`: hitcounts fra FortiGates REST API.
 - `app/collector/fwaudit-collect.py`: collector-scriptet.
+- `app/brand.py` og `app/static/netnordic-logo-*.png`: branding.
 
 Versioner følger [Semantic Versioning](https://semver.org). Ændringer står i [CHANGELOG.md](CHANGELOG.md).

@@ -17,12 +17,13 @@ from flask import (Flask, Response, abort, jsonify, redirect, render_template, r
 
 import ai
 import remediate
+from brand import BRAND
 from audit import Audit, compare
 from fortiparse import ParseError
 from hitcounts import HitError, parse_hits
 from nis2 import AREAS, SEV_DA, SEVERITIES
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 STORE_TTL = int(os.environ.get("STORE_TTL", "3600"))
 MAX_UPLOAD = 15 * 1024 * 1024
 DATA_DIR = os.environ.get("DATA_DIR", "/data")
@@ -112,7 +113,7 @@ def check_csrf():
         abort(400)
 
 
-app.jinja_env.globals.update(csrf_token=csrf_token, SEV_DA=SEV_DA, AREAS=AREAS, VERSION=VERSION,
+app.jinja_env.globals.update(csrf_token=csrf_token, BRAND=BRAND, SEV_DA=SEV_DA, AREAS=AREAS, VERSION=VERSION,
                              SEVERITIES=SEVERITIES, MODE_DA=remediate.MODE_DA)
 
 
@@ -214,6 +215,13 @@ def not_found(_):
 
 # ---------- rapport ----------
 
+MAANEDER = ["januar", "februar", "marts", "april", "maj", "juni", "juli", "august", "september", "oktober",
+            "november", "december"]
+
+
+def dato(d):
+    return f"{d.day}. {MAANEDER[d.month - 1]} {d.year}"
+
 def _ctx(rid, e, export=False):
     a = e["audit"]
     cats = {}
@@ -222,7 +230,7 @@ def _ctx(rid, e, export=False):
     from checks import CATEGORIES
     return dict(rid=rid, a=a, meta=e["meta"], cmp=e["compare"], ai_result=e["ai"], counts=a.counts(),
                 top=a.top(), cats=[(c, cats[c]) for c in CATEGORIES if c in cats], export=export,
-                state=e.get("state", {}), today=datetime.date.today().isoformat(),
+                state=e.get("state", {}), today=datetime.date.today().isoformat(), today_long=dato(datetime.date.today()),
                 expires=int((e["created"] + STORE_TTL - time.time()) // 60))
 
 
