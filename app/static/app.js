@@ -10,11 +10,7 @@
     });
   }
 
-  // Output page: start the download automatically and offer copy to clipboard
-  var dl = document.getElementById('dl');
-  if (dl && dl.dataset.auto === '1') {
-    setTimeout(function () { dl.click(); }, 300);
-  }
+  // Output page: copy to clipboard (the file is only downloaded when the user clicks Download file)
   var copy = document.getElementById('copy'), content = document.getElementById('content');
   if (copy && content) copy.addEventListener('click', function () {
     navigator.clipboard.writeText(content.textContent).then(function () {

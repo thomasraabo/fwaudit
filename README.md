@@ -38,15 +38,18 @@ The checklist also shows what passed.
 **AI recommendations (OpenRouter)**
 - The AI receives an anonymised overview of the whole rule base and architecture, finds improvements the rule
   engine does not catch, and writes a prioritised action plan, a NIS2 assessment and a management summary.
-- Recommended free model: `nvidia/nemotron-3-super-120b-a12b:free`. Fallback: `google/gemma-4-31b-it:free`.
-  Change it under Settings.
+- Recommended free model: `nvidia/nemotron-3-ultra-550b-a55b:free`. Fallback: `openrouter/free` (OpenRouter's
+  router, which picks whichever free model is available). Choose from a dropdown of all free models under Settings,
+  or enter any OpenRouter model id (e.g. a paid model).
+- If the chosen models are busy or gone, the analysis automatically tries up to 6 other free models. When the daily
+  free limit on the key is used up (about 50 requests/day without credits), it says so straight away.
 
 **For the consultant**
 - Customer, device, consultant and change number on the report.
 - Status per finding (Open, To be fixed, Accepted risk, Not applicable) and a note. Accepted risks are included in
   the report with the justification, but not in the changes.
 - Comparison with a previous config: what has been fixed and what is new.
-- Every output button shows the result on a page in the tool **and** downloads the file at the same time:
+- Every output button shows the result on a page in the tool, with a *Download file* button:
   report in NetNordic design (HTML and PDF with cover page and page numbers), change script, rollback,
   corrected config, change plan, CSV for tickets and JSON for the archive.
 - Collectors for Windows, macOS and Python that fetch config and hit counts directly from the firewall (see below).
@@ -67,12 +70,19 @@ The checklist also shows what passed.
 ## Collector: fetch directly from the firewall
 
 The collector runs on the consultant's own laptop while on the customer's network or VPN. It fetches the config and
-hit counts with a read-only API token and sends them to fwaudit. The token never leaves the laptop.
-Download it from the front page. **Nothing to install** on Windows or macOS.
+hit counts and sends them to fwaudit. **Nothing to install** on Windows or macOS. Download it from the front page.
+
+Log in with either:
+- **An admin username and password**, the same as the web GUI (a read-only admin is enough). The collector logs out
+  again when it is done. Admins with two-factor authentication cannot be used this way; use a token instead.
+- **An API token** from a REST API admin (see below).
+
+The login or token is only sent to the FortiGate, never to fwaudit.
 
 | OS | File | How to run |
 |----|------|------------|
-| Windows | `fwaudit-collect.ps1` | Right-click, *Run with PowerShell*, and answer the questions. Uses the PowerShell built into Windows (5.1 or 7). |
+| Windows | `fwaudit-collect.cmd` | Double-click and answer the questions. If SmartScreen warns: *More info* → *Run anyway*. Uses the PowerShell built into Windows (5.1 or 7) and is not blocked by the execution policy. |
+| Windows | `fwaudit-collect.ps1` | The same script on its own: `powershell -ExecutionPolicy Bypass -File .\fwaudit-collect.ps1`. Windows blocks `.\fwaudit-collect.ps1` by default. |
 | macOS | `fwaudit-collect.command` | In Terminal: `bash ~/Downloads/fwaudit-collect.command`. Uses bash and curl from macOS. Also works on Linux. |
 | Any | `fwaudit-collect.py` | `python3 fwaudit-collect.py --host 10.0.0.1 --customer "Customer Ltd"`. Python 3.8+ standard library only. |
 
@@ -86,10 +96,11 @@ powershell -ExecutionPolicy Bypass -File .\fwaudit-collect.ps1 -FgtHost 10.0.0.1
 bash fwaudit-collect.command --host 10.0.0.1 --customer "Customer Ltd" --insecure
 ```
 
-`-SaveOnly` / `--save-only` saves the files in Downloads instead of uploading them. The token can also be given in
-the environment variable `FGT_TOKEN`.
+`-SaveOnly` / `--save-only` saves the files in Downloads instead of uploading them. `-User admin` / `--user admin`
+logs in with an admin account. For scripted use the token or password can come from the environment variables
+`FGT_TOKEN` and `FGT_PASSWORD`.
 
-Create a read-only API user on the FortiGate (replace the IP with the consultant's):
+To use a token instead of a login, create a read-only API user on the FortiGate (replace the IP with the consultant's):
 
 ```
 config system accprofile

@@ -5,6 +5,27 @@ and versions follow [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+## [1.2.1] - 2026-12-05
+
+### Added
+- The collectors (Windows, macOS, Python) can log in with an admin username and password, like the web GUI,
+  instead of an API token. They log out again when done. Login is now the first choice when run interactively.
+- AI analysis automatically tries other free models (OpenRouter's free router first) when the chosen ones are busy
+  or gone, up to 6 models and 150 seconds. A used-up daily free limit is reported straight away.
+- Settings has real dropdowns with every free model, plus a field for any OpenRouter model id.
+
+### Changed
+- Output pages no longer download the file automatically; use the *Download file* button.
+- New default models: `nvidia/nemotron-3-ultra-550b-a55b:free` with `openrouter/free` as fallback. The earlier
+  defaults were removed from OpenRouter's free list and are switched over automatically.
+- Only real free variants (`:free`) and the free router are listed as free models.
+
+### Fixed
+- The interactive collector question "Upload the result to …?" showed an empty address on Windows.
+- Windows blocked `.\fwaudit-collect.ps1` because of the default execution policy. The Windows download is now
+  `fwaudit-collect.cmd`, which you double-click; it runs the embedded PowerShell script with
+  `-ExecutionPolicy Bypass` for that run only. The plain `.ps1` is still available.
+
 ## [1.2.0] - 2026-12-05
 
 ### Added

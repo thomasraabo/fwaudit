@@ -6,6 +6,7 @@ Free models on OpenRouter log prompts at the provider.
 """
 import json
 import re
+import time
 import urllib.error
 import urllib.request
 
@@ -17,8 +18,10 @@ from overview import policy_table
 API = "https://openrouter.ai/api/v1"
 UA = "fwaudit/1.0 (self-hosted)"
 # Chosen December 2026: large context window, good at long structured input and JSON answers.
-DEFAULT_MODEL = "nvidia/nemotron-3-super-120b-a12b:free"
-FALLBACK_MODEL = "google/gemma-4-31b-it:free"
+# The fallback is OpenRouter's free router, which picks whichever free model is available right now.
+DEFAULT_MODEL = "nvidia/nemotron-3-ultra-550b-a55b:free"
+FALLBACK_MODEL = "openrouter/free"
+FREE_ROUTER = "openrouter/free"
 MAX_PROMPT_CHARS = 120_000
 PERSON_CHECKS = {"VPN-008", "ADM-003", "ADM-004", "ADM-005"}
 
@@ -149,7 +152,7 @@ def prompt(ctx, findings):
         '"quick_wins":["..."]}')
 
 
-def _post(body, key, timeout=240):
+def _post(body, key, timeout=130):
     req = urllib.request.Request(API + "/chat/completions", data=json.dumps(body).encode(), method="POST",
                                  headers={"User-Agent": UA, "Content-Type": "application/json",
                                           "Authorization": f"Bearer {key}", "X-Title": "fwaudit"})
@@ -165,7 +168,9 @@ def _get(url, timeout=20):
 
 def free_models(get=_get):
     data = get(API + "/models")["data"]
-    free = [m for m in data if str(m.get("pricing", {}).get("prompt")) in ("0", "0.0")
+    # Only real free variants (":free") and the free router; zero-priced previews/stealth models are left out
+    free = [m for m in data if (m.get("id", "").endswith(":free") or m.get("id") == FREE_ROUTER)
+            and str(m.get("pricing", {}).get("prompt")) in ("0", "0.0")
             and str(m.get("pricing", {}).get("completion")) in ("0", "0.0")
             and (m.get("context_length") or 0) >= 64000
             and "text" in ((m.get("architecture") or {}).get("output_modalities") or ["text"])]
@@ -178,7 +183,7 @@ ERRORS = {
     402: "There is not enough credit on the OpenRouter account for that model.",
     403: "OpenRouter rejected the request (check the privacy settings for free models on openrouter.ai).",
     404: "The model no longer exists on OpenRouter. Choose another one under Settings.",
-    429: "OpenRouter's free limit has been reached, or the model is overloaded. Try again shortly.",
+    429: "The free models are busy right now (rate limited by the provider). Try again in a minute.",
 }
 
 
@@ -238,16 +243,55 @@ def clean(res):
     }
 
 
-def analyse(audit, api_key, model=None, fallback=None, strict=False, post=_post):
+MAX_MODELS = 6  # how many models to try in total before giving up
+TIME_BUDGET = 150  # seconds; no new model is started after this
+DAILY_LIMIT = ("OpenRouter's daily limit for free models has been used up on this key (about 50 requests a day "
+               "without credits, 1000 a day once at least 10 USD of credits has been bought). Try again tomorrow, "
+               "add credits on openrouter.ai, or choose a paid model under Settings.")
+
+
+def _error_text(e):
+    """The error message OpenRouter put in the body of an HTTP error, if any."""
+    try:
+        data = json.loads(e.read().decode(errors="replace"))
+        err = data.get("error") or {}
+        meta = err.get("metadata") or {}
+        return " ".join(str(x) for x in (err.get("message"), meta.get("raw"), meta.get("provider_name")) if x)
+    except Exception:
+        return ""
+
+
+def _daily_limit(text):
+    t = (text or "").lower()
+    return "per-day" in t or "per day" in t or "free-models-per-day" in t
+
+
+def _more_free_models():
+    """Other free models when the chosen ones are busy: the free router first, then largest context first."""
+    try:
+        ids = [m["id"] for m in sorted(free_models(), key=lambda m: -(m.get("context") or 0))]
+    except Exception:
+        ids = []
+    return [FREE_ROUTER] + [i for i in ids if i != FREE_ROUTER]
+
+
+def analyse(audit, api_key, model=None, fallback=None, strict=False, post=_post, more_models=_more_free_models):
+    """Tries the chosen model, then the fallback, then (if those are busy) other free models."""
     if not api_key:
         raise AIError("There is no OpenRouter key. Add it under Settings.")
     ctx, findings = build_context(audit, strict)
     msgs = [{"role": "system", "content": SYSTEM}, {"role": "user", "content": prompt(ctx, findings)}]
-    models = [m for m in (model or DEFAULT_MODEL, fallback or FALLBACK_MODEL) if m]
-    last = None
-    for m in dict.fromkeys(models):
+    queue = list(dict.fromkeys(m for m in (model or DEFAULT_MODEL, fallback or FALLBACK_MODEL) if m))
+    tried, busy, last, extended = [], [], None, False
+    started = time.monotonic()
+    while queue and len(tried) < MAX_MODELS:
+        if tried and time.monotonic() - started > TIME_BUDGET:
+            break  # stay well inside the web server's 300 s timeout
+        m = queue.pop(0)
+        tried.append(m)
         body = {"model": m, "temperature": 0.2, "max_tokens": 8000, "messages": msgs,
                 "response_format": {"type": "json_object"}}
+        retry_other = False
         try:
             try:
                 resp = post(body, api_key)
@@ -257,21 +301,44 @@ def analyse(audit, api_key, model=None, fallback=None, strict=False, post=_post)
                 body.pop("response_format")  # not all free models support it
                 resp = post(body, api_key)
             if "error" in resp:
-                code = (resp["error"] or {}).get("code")
+                err = resp["error"] or {}
+                code = err.get("code")
+                text = f"{err.get('message', '')} {(err.get('metadata') or {}).get('raw', '')}"
+                if code == 429 and _daily_limit(text):
+                    raise AIError(DAILY_LIMIT)
                 last = AIError(ERRORS.get(code, f"The model {m} returned an error."))
-                continue
-            text = resp["choices"][0]["message"].get("content") or ""
-            out = clean(parse_json(text))
-            out["model"] = m
-            return out
+                retry_other = True
+            else:
+                text = resp["choices"][0]["message"].get("content") or ""
+                out = clean(parse_json(text))
+                out["model"] = m
+                if len(tried) > 1:
+                    out["note"] = "Answered by " + m + " because " + ", ".join(tried[:-1]) + " did not answer."
+                return out
         except urllib.error.HTTPError as e:
+            text = _error_text(e)
+            if e.code == 429 and _daily_limit(text):
+                raise AIError(DAILY_LIMIT)
             last = AIError(ERRORS.get(e.code, f"OpenRouter answered with error {e.code}."))
             if e.code in (401, 402):
                 break
+            retry_other = e.code in (404, 408, 429, 500, 502, 503, 504)
         except (urllib.error.URLError, TimeoutError):
             last = AIError("Could not connect to OpenRouter. Try again later.")
+            retry_other = True
         except (KeyError, IndexError, TypeError):
             last = AIError("OpenRouter did not return a usable answer.")
+            retry_other = True
         except AIError as e:
+            if str(e) == DAILY_LIMIT:
+                raise
             last = e
+            retry_other = True
+        if retry_other:
+            busy.append(m)
+            if not queue and not extended:
+                extended = True
+                queue = [x for x in more_models() if x not in tried]
+    if last is not None and busy and len(tried) > 1:
+        raise AIError(f"{last} Tried {len(tried)} models: {', '.join(tried)}.")
     raise last or AIError("The AI analysis failed.")

@@ -18,10 +18,20 @@
   <label>API key {% if has_key %}<span class="hint">(saved: {{ key_hint }})</span>{% endif %}
     <input type="password" name="openrouter_key" placeholder="{{ 'Leave empty to keep the current key' if has_key else 'sk-or-...' }}" autocomplete="off"></label>
   {% if has_key %}<label class="check"><input type="checkbox" name="clear_key" value="1"> Remove the key</label>{% endif %}
-  <label>Model<input name="model" list="models" value="{{ s.model }}"></label>
-  <label>Fallback model (used if the first one fails)<input name="fallback_model" list="models" value="{{ s.fallback_model }}"></label>
-  <datalist id="models">{% for m in models %}<option value="{{ m.id }}">{{ m.name }} ({{ (m.context or 0)//1000 }}k)</option>{% endfor %}</datalist>
-  {% if merr %}<p class="hint">{{ merr }}</p>{% endif %}
+  {% macro model_select(name, current, allow_none) %}
+    {% set ids = models|map(attribute='id')|list %}
+    <select name="{{ name }}">
+      {% if allow_none %}<option value="" {% if not current %}selected{% endif %}>None</option>{% endif %}
+      {% if current and current not in ids %}<option value="{{ current }}" selected>{{ current }} (current{% if models and ':free' in current %}, no longer listed as free{% endif %})</option>{% endif %}
+      {% for m in models %}<option value="{{ m.id }}" {% if m.id == current %}selected{% endif %}>{{ m.name }} · {{ (m.context or 0)//1000 }}k{% if m.id == default %} · recommended{% endif %}</option>{% endfor %}
+    </select>
+  {% endmacro %}
+  <label>Model{{ model_select('model', s.model, False) }}</label>
+  <label>Fallback model (used if the first one fails){{ model_select('fallback_model', s.fallback_model, True) }}</label>
+  <label>Other model (optional: an OpenRouter model id, e.g. a paid model, overrides the Model list)
+    <input name="model_custom" placeholder="e.g. anthropic/claude-sonnet-4.5" autocomplete="off"></label>
+  <p class="hint">{% if merr %}{{ merr }} {% endif %}{{ models|length }} free models with at least 64k context are listed.
+    If both chosen models are busy, the AI analysis automatically tries other free models.</p>
   <p class="hint">Recommended: <code>{{ default }}</code> (large context window, good with long structured input).
     Fallback: <code>{{ fallback }}</code>. Free models must be allowed in the privacy settings on openrouter.ai, and the providers log input.</p>
   <button class="btn primary">Save</button>

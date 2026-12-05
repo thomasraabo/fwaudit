@@ -1,6 +1,8 @@
+import io
 import json
 import os
 import re
+import urllib.error
 
 import pytest
 
@@ -385,6 +387,42 @@ def test_ai_fallback_model(a):
         return {"choices": [{"message": {"content": '{"management_summary":"ok"}'}}]}
     res = ai.analyse(a, "key", post=post)
     assert seen == [ai.DEFAULT_MODEL, ai.FALLBACK_MODEL] and res["model"] == ai.FALLBACK_MODEL
+
+
+def test_ai_tries_other_free_models_when_busy(a):
+    seen = []
+
+    def post(body, key):
+        seen.append(body["model"])
+        if body["model"] != "c:free":
+            raise urllib.error.HTTPError("u", 429, "busy", {}, None)
+        return {"choices": [{"message": {"content": '{"management_summary":"ok"}'}}]}
+    res = ai.analyse(a, "key", post=post, more_models=lambda: [ai.DEFAULT_MODEL, "b:free", "c:free", "d:free"])
+    assert seen == [ai.DEFAULT_MODEL, ai.FALLBACK_MODEL, "b:free", "c:free"]
+    assert res["model"] == "c:free" and "b:free" in res["note"]
+
+
+def test_ai_gives_up_after_max_models(a):
+    seen = []
+
+    def post(body, key):
+        seen.append(body["model"])
+        return {"error": {"code": 429, "message": "Provider returned error"}}
+    with pytest.raises(ai.AIError) as e:
+        ai.analyse(a, "key", post=post, more_models=lambda: [f"m{i}:free" for i in range(20)])
+    assert len(seen) == ai.MAX_MODELS and "Tried 6 models" in str(e.value)
+
+
+def test_ai_daily_limit_stops_at_once(a):
+    seen = []
+
+    def post(body, key):
+        seen.append(body["model"])
+        raise urllib.error.HTTPError("u", 429, "limit", {}, io.BytesIO(
+            b'{"error":{"message":"Rate limit exceeded: free-models-per-day","code":429}}'))
+    with pytest.raises(ai.AIError) as e:
+        ai.analyse(a, "key", post=post, more_models=lambda: ["x:free"])
+    assert len(seen) == 1 and "daily limit" in str(e.value)
 
 
 def test_ai_no_key(a):

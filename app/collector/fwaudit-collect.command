@@ -2,20 +2,23 @@
 # fwaudit collector for macOS (also works on Linux). Nothing to install: uses bash and curl from the OS.
 #
 # Fetches the configuration and policy hit counts from a FortiGate via its REST API and sends them to fwaudit.
-# Run it on your own laptop while you are on the customer's network or VPN. The API token never leaves
-# your laptop: only the config (with secrets encrypted as on the device) and the hit counts are sent.
+# Run it on your own laptop while you are on the customer's network or VPN. Your login never leaves your
+# laptop: it is only sent to the FortiGate. Only the config (with secrets encrypted as on the device) and
+# the hit counts are sent to fwaudit.
 #
 # How to run (in Terminal):
 #   bash ~/Downloads/fwaudit-collect.command                 you will be asked for the details
 #   bash fwaudit-collect.command --host 10.0.0.1 --customer "Customer Ltd"
 #   ... --save-only     save the files locally instead of uploading them
 #   ... --insecure      accept the FortiGate's self-signed certificate
+#   ... --user admin    log in with an admin account (you are asked for the password)
 #
-# Token: taken from the environment variable FGT_TOKEN, otherwise you are asked (input is hidden).
-# Create a REST API admin with a read-only profile and trusted host = your IP (see the README).
+# Login: either an admin username and password (like the web GUI; a read-only admin is enough), or an
+# API token from the environment variable FGT_TOKEN or typed in. Input of secrets is hidden.
+# For scripted use the password can come from FGT_PASSWORD. The collector logs out again when done.
 set -u
 
-HOST_=""; CUSTOMER=""; CONSULTANT="${USER:-}"; SERVER="https://fwaudit.kloevevej46.dk"
+HOST_=""; CUSTOMER=""; CONSULTANT="${USER:-}"; SERVER="https://fwaudit.kloevevej46.dk"; FGT_USER=""
 SAVE_ONLY=0; INSECURE=0; INTERACTIVE=0
 
 while [ $# -gt 0 ]; do
@@ -26,7 +29,8 @@ while [ $# -gt 0 ]; do
     --server) SERVER="$2"; shift 2 ;;
     --save-only) SAVE_ONLY=1; shift ;;
     --insecure) INSECURE=1; shift ;;
-    -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
+    --user) FGT_USER="$2"; shift 2 ;;
+    -h|--help) sed -n '2,19p' "$0"; exit 0 ;;
     *) echo "Unknown option: $1"; exit 1 ;;
   esac
 done
@@ -45,37 +49,72 @@ if [ -z "$HOST_" ]; then
   read -r -p "Customer name for the report (optional): " CUSTOMER
   read -r -p "Does the FortiGate use a self-signed certificate? (y/N) " a
   case "$a" in y*|Y*|j*|J*) INSECURE=1 ;; esac
-  read -r -p "Upload to $SERVER? Answer n to only save the files locally (Y/n) " a
+  read -r -p "Upload the result to ${SERVER}? Answer n to only save the files locally (Y/n) " a
   case "$a" in n*|N*) SAVE_ONLY=1 ;; esac
 fi
 
 TOKEN="${FGT_TOKEN:-}"
-if [ -z "$TOKEN" ]; then
-  read -r -s -p "FortiGate API token: " TOKEN; echo
+PASSWORD=""
+if [ -z "$TOKEN" ] && [ -z "$FGT_USER" ] && [ "$INTERACTIVE" = 1 ]; then
+  read -r -p "FortiGate admin username (leave empty to use an API token instead): " FGT_USER
 fi
-[ -z "$TOKEN" ] && fail "No API token given."
+if [ -n "$FGT_USER" ]; then
+  PASSWORD="${FGT_PASSWORD:-}"
+  [ -z "$PASSWORD" ] && { read -r -s -p "Password for $FGT_USER: " PASSWORD; echo; }
+  [ -z "$PASSWORD" ] && fail "No password given."
+elif [ -z "$TOKEN" ]; then
+  read -r -s -p "FortiGate API token: " TOKEN; echo
+  [ -z "$TOKEN" ] && fail "No API token given."
+fi
 
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 chmod 700 "$WORK"
-# The token goes in a header file, so it never shows up in the process list
-printf 'Authorization: Bearer %s\n' "$TOKEN" > "$WORK/auth"
+JAR="$WORK/cookies"; : > "$JAR"; chmod 600 "$JAR"
+K=""; [ "$INSECURE" = 1 ] && K="-k"
+
+# Secrets go in files, so they never show up in the process list
+if [ -n "$FGT_USER" ]; then
+  echo "Logging in to $HOST_ as $FGT_USER ..."
+  printf '%s' "$PASSWORD" > "$WORK/pw"; chmod 600 "$WORK/pw"; unset PASSWORD
+  # Same login as the web GUI: /logincheck returns a session cookie and a CSRF token
+  # Relative file name inside $WORK: works with every curl build (also Git Bash on Windows)
+  ANSWER=$(cd "$WORK" && curl -sS $K --max-time 60 -b cookies -c cookies --data "ajax=1" \
+    --data-urlencode "username=$FGT_USER" --data-urlencode "secretkey@pw" "https://$HOST_/logincheck") \
+    || fail "Could not connect to $HOST_. If it uses a self-signed certificate, run again with --insecure."
+  rm -f "$WORK/pw"
+  CSRF=$(awk -F'\t' '$6 ~ /^ccsrftoken/ {print $7}' "$JAR" | tail -1 | tr -d '"')
+  case "$ANSWER" in
+    1*) [ -n "$CSRF" ] || fail "Login failed: the FortiGate did not return a session." ;;
+    2*) fail "The admin account is locked out after too many attempts. Wait and try again." ;;
+    3*) fail "This admin uses two-factor authentication. Run again and use an API token instead." ;;
+    *) fail "Login failed: wrong username or password, or this Mac is not in the admin's trusted hosts." ;;
+  esac
+  printf 'X-CSRFTOKEN: %s\n' "$CSRF" > "$WORK/auth"
+else
+  printf 'Authorization: Bearer %s\n' "$TOKEN" > "$WORK/auth"
+fi
 chmod 600 "$WORK/auth"
 unset TOKEN
 
-K=""; [ "$INSECURE" = 1 ] && K="-k"
+logout() {
+  [ -n "$FGT_USER" ] || return 0
+  curl -sS $K --max-time 20 -b "$JAR" -H @"$WORK/auth" -X POST -o /dev/null "https://$HOST_/logout" 2>/dev/null
+  return 0
+}
 
 fgt() { # fgt <path> <outfile> [POST json]
   local code
   if [ "${3:-}" = "POST" ]; then
-    code=$(curl -sS $K --max-time 120 -H @"$WORK/auth" -H "Content-Type: application/json" -X POST \
+    code=$(curl -sS $K --max-time 120 -b "$JAR" -H @"$WORK/auth" -H "Content-Type: application/json" -X POST \
       -d "$4" -o "$2" -w '%{http_code}' "https://$HOST_$1") || return 99
   else
-    code=$(curl -sS $K --max-time 120 -H @"$WORK/auth" -o "$2" -w '%{http_code}' "https://$HOST_$1") || return 99
+    code=$(curl -sS $K --max-time 120 -b "$JAR" -H @"$WORK/auth" -o "$2" -w '%{http_code}' "https://$HOST_$1") || return 99
   fi
   case "$code" in
     200) return 0 ;;
-    401) fail "The FortiGate rejected the token (401). Check the token and the trusted host on the API admin." ;;
+    401) [ -n "$FGT_USER" ] && fail "The FortiGate did not accept the login session (401). Try an API token instead."
+         fail "The FortiGate rejected the token (401). Check the token and the trusted host on the API admin." ;;
     403) fail "The FortiGate denied access (403) to $1. The API profile is missing read permission." ;;
     405) return 5 ;;
     *) return 1 ;;
@@ -99,7 +138,8 @@ head -c 40 "$WORK/conf" | grep -qE '^(#config-version|config )' \
 echo "Fetching hit counts ..."
 HITS=1
 fgt "/api/v2/monitor/firewall/policy?global=1" "$WORK/hits" || { HITS=0; echo "  Warning: no hit counts. Continuing without them."; }
-rm -f "$WORK/auth"
+logout
+rm -f "$WORK/auth" "$JAR"
 
 STAMP="$(date +%Y%m%d-%H%M)"
 SAFE="$(printf '%s' "$HOST_" | tr ':/' '__')"

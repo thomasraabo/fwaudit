@@ -95,7 +95,8 @@ def test_view_shows_output_and_offers_file(c, kind, needle):
     v = c.post(f"/r/{rid}/view/{kind}", data=_form(c, rid))
     assert v.status_code == 200
     t = v.text
-    assert f"/r/{rid}/file/{kind}" in t and 'data-auto="1"' in t and "Back to report" in t
+    assert f"/r/{rid}/file/{kind}" in t and "Download file" in t and "Back to report" in t
+    assert "data-auto" not in t  # no automatic download
     if kind in ("script", "rollback", "config", "plan", "json"):
         assert str(markupsafe.escape(needle)) in t  # shown on the page
     if kind == "csv":
@@ -203,6 +204,12 @@ def test_settings_requires_login_and_csrf(c, monkeypatch):
                                   "model": "a:free", "fallback_model": ""})
     assert "Saved" in r.text and "…1234" in r.text and "sk-or-test1234" not in r.text
     assert appmod.settings()["openrouter_key"] == "sk-or-test1234"
+    # real dropdowns with every free model, the saved one selected
+    assert '<select name="model">' in r.text and '<select name="fallback_model">' in r.text
+    assert '<option value="a:free" selected>' in r.text
+    r = c.post("/settings", data={"csrf": tok, "action": "save", "model": "a:free", "fallback_model": "",
+                                  "model_custom": "vendor/paid-model"})
+    assert appmod.settings()["model"] == "vendor/paid-model" and "vendor/paid-model (current)" in r.text
     if sys.platform != "win32":
         assert oct(os.stat(appmod.SETTINGS_FILE).st_mode)[-3:] == "600"
 
@@ -220,8 +227,18 @@ def test_login_rate_limited(c):
     assert "Too many attempts" in r.text
 
 
+def test_windows_cmd_launcher(c):
+    raw = c.get("/collector/windows").data
+    assert raw.startswith(b"@echo off\r\n") and b"-ExecutionPolicy Bypass" in raw
+    head, _, ps1 = raw.partition(b"##FWAUDIT-PS1##")
+    assert b"exit /b" in head and b"Invoke-WebRequest" in ps1
+    assert b"\n" not in raw.replace(b"\r\n", b"")  # CRLF only, as cmd.exe expects
+    assert all(b < 128 for b in raw)
+
+
 @pytest.mark.parametrize("os_,name,needle", [
-    ("windows", "fwaudit-collect.ps1", "Invoke-WebRequest"),
+    ("windows", "fwaudit-collect.cmd", "@echo off"),
+    ("powershell", "fwaudit-collect.ps1", "Invoke-WebRequest"),
     ("mac", "fwaudit-collect.command", "#!/bin/bash"),
     ("python", "fwaudit-collect.py", "def main"),
 ])

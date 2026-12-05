@@ -23,7 +23,7 @@ from fortiparse import ParseError
 from hitcounts import HitError, parse_hits
 from nis2 import AREAS, SEV_LABEL, SEVERITIES
 
-VERSION = "1.2.0"
+VERSION = "1.2.1"
 STORE_TTL = int(os.environ.get("STORE_TTL", "3600"))
 MAX_UPLOAD = 15 * 1024 * 1024
 DATA_DIR = os.environ.get("DATA_DIR", "/data")
@@ -105,7 +105,15 @@ def settings():
             s.update({k: v for k, v in json.load(f).items() if v})
     except (OSError, ValueError):
         pass
+    # Earlier default models that OpenRouter has since removed from the free list
+    if s.get("model") in RETIRED_DEFAULTS:
+        s["model"] = ai.DEFAULT_MODEL
+    if s.get("fallback_model") in RETIRED_DEFAULTS:
+        s["fallback_model"] = ai.FALLBACK_MODEL
     return s
+
+
+RETIRED_DEFAULTS = {"nvidia/nemotron-3-super-120b-a12b:free", "google/gemma-4-31b-it:free"}
 
 
 def save_settings(s):
@@ -367,7 +375,7 @@ def export(rid, kind):
 
 @app.post("/r/<rid>/view/<kind>")
 def view(rid, kind):
-    """Shows the output on a page and starts the download of the file at the same time."""
+    """Shows the output on a page, with a button to download it as a file."""
     if kind not in OUTPUTS:
         abort(404)
     e = get(rid)
@@ -432,7 +440,8 @@ def settings_page():
                 s["openrouter_key"] = new_key
             if request.form.get("clear_key"):
                 s["openrouter_key"] = ""
-            s["model"] = request.form.get("model", "").strip() or ai.DEFAULT_MODEL
+            s["model"] = (request.form.get("model_custom", "").strip() or request.form.get("model", "").strip()
+                          or ai.DEFAULT_MODEL)[:200]
             s["fallback_model"] = request.form.get("fallback_model", "").strip()
             save_settings(s)
             msg = "Saved."
@@ -456,10 +465,36 @@ def old_settings():
 # ---------- collectors ----------
 
 COLLECTORS = {
-    "windows": ("fwaudit-collect.ps1", "text/plain; charset=utf-8"),
+    "windows": ("fwaudit-collect.cmd", "application/octet-stream"),
+    "powershell": ("fwaudit-collect.ps1", "text/plain; charset=utf-8"),
     "mac": ("fwaudit-collect.command", "text/plain; charset=utf-8"),
     "python": ("fwaudit-collect.py", "text/x-python; charset=utf-8"),
 }
+
+# Double-click launcher for Windows. Windows blocks .ps1 files by default (execution policy), so the .cmd
+# extracts the PowerShell script that follows the marker to a temp file and runs it with -ExecutionPolicy
+# Bypass for this one run only. Nothing on the PC is changed.
+CMD_HEADER = (
+    "@echo off\r\n"
+    "rem fwaudit collector for Windows. Double-click to run. Nothing to install.\r\n"
+    "rem The PowerShell script is embedded below the marker line.\r\n"
+    "set \"FWAUDIT_SELF=%~f0\"\r\n"
+    "powershell -NoProfile -ExecutionPolicy Bypass -Command \"$s=[IO.File]::ReadAllText($env:FWAUDIT_SELF);"
+    " $m='#'+'#FWAUDIT-PS1#'+'#'; $t=Join-Path $env:TEMP ('fwaudit-collect-'+[guid]::NewGuid().ToString('N')+'.ps1');"
+    " [IO.File]::WriteAllText($t, $s.Substring($s.IndexOf($m)+$m.Length));"
+    " try { & powershell -NoProfile -ExecutionPolicy Bypass -File $t } finally { Remove-Item $t -ErrorAction SilentlyContinue }\"\r\n"
+    "exit /b\r\n"
+    "##FWAUDIT-PS1##\r\n")
+
+
+def _collector_body(os_):
+    folder = os.path.join(os.path.dirname(__file__), "collector")
+    if os_ == "windows":
+        with open(os.path.join(folder, "fwaudit-collect.ps1"), encoding="utf-8") as f:
+            ps1 = f.read().replace("\r\n", "\n").replace("\n", "\r\n")
+        return (CMD_HEADER + ps1).encode("ascii")
+    with open(os.path.join(folder, COLLECTORS[os_][0]), "rb") as f:
+        return f.read()
 
 
 @app.get("/collector")
@@ -468,9 +503,7 @@ def collector(os_="python"):
     if os_ not in COLLECTORS:
         abort(404)
     name, mime = COLLECTORS[os_]
-    path = os.path.join(os.path.dirname(__file__), "collector", name)
-    with open(path, "rb") as f:
-        return _file(f.read(), name, mime)
+    return _file(_collector_body(os_), name, mime)
 
 
 @app.get("/health")

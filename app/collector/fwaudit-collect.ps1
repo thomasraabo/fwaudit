@@ -2,24 +2,30 @@
 fwaudit collector for Windows. Nothing to install: uses the PowerShell built into Windows (5.1 or 7).
 
 Fetches the configuration and policy hit counts from a FortiGate via its REST API and sends them to fwaudit.
-Run it on your own laptop while you are on the customer's network or VPN. The API token never leaves
-your laptop: only the config (with secrets encrypted as on the device) and the hit counts are sent.
+Run it on your own laptop while you are on the customer's network or VPN. Your login never leaves your
+laptop: it is only sent to the FortiGate. Only the config (with secrets encrypted as on the device) and
+the hit counts are sent to fwaudit.
 
 How to run:
-  Right-click the file and choose "Run with PowerShell". You will be asked for the details.
-  Or from a PowerShell window:
+  Easiest: download fwaudit-collect.cmd from the fwaudit front page and double-click it. It contains this
+  script and runs it without being blocked by the Windows execution policy.
+  Windows blocks ".\fwaudit-collect.ps1" by default, so run this file with -ExecutionPolicy Bypass:
     powershell -ExecutionPolicy Bypass -File .\fwaudit-collect.ps1 -FgtHost 10.0.0.1 -Customer "Customer Ltd"
     ... -SaveOnly       save the files locally instead of uploading them
     ... -Insecure       accept the FortiGate's self-signed certificate
+    ... -User admin     log in with an admin account (you are asked for the password)
 
-Token: taken from the environment variable FGT_TOKEN, otherwise you are asked (input is hidden).
-Create a REST API admin with a read-only profile and trusted host = your IP (see the README).
+Login: either an admin username and password (like the web GUI; a read-only admin is enough), or an
+API token from the environment variable FGT_TOKEN or typed in. Input of secrets is hidden. For scripted
+use the password can come from the environment variable FGT_PASSWORD.
+The collector logs out of the FortiGate again when it is done.
 #>
 param(
     [string]$FgtHost,
     [string]$Customer,
     [string]$Consultant = $env:USERNAME,
     [string]$Server = "https://fwaudit.kloevevej46.dk",
+    [string]$User,
     [switch]$SaveOnly,
     [switch]$Insecure
 )
@@ -43,16 +49,30 @@ if ($interactive -and -not $Insecure) {
     if ($a -match '^[yYjJ]') { $Insecure = $true }
 }
 if ($interactive -and -not $SaveOnly) {
-    $a = Read-Host "Upload to $Server? Answer n to only save the files locally (Y/n)"
+    $a = Read-Host "Upload the result to ${Server}? Answer n to only save the files locally (Y/n)"
     if ($a -match '^[nN]') { $SaveOnly = $true }
 }
 
-$token = $env:FGT_TOKEN
-if (-not $token) {
-    $sec = Read-Host "FortiGate API token" -AsSecureString
-    $token = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($sec))
+function Read-Secret([string]$prompt) {
+    $sec = Read-Host $prompt -AsSecureString
+    $bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($sec)
+    try { return [Runtime.InteropServices.Marshal]::PtrToStringAuto($bstr) }
+    finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr) }
 }
-if (-not $token) { Stop-Collector "No API token given." }
+
+$token = $env:FGT_TOKEN
+$password = $null
+if (-not $token -and -not $User -and $interactive) {
+    $User = Read-Host "FortiGate admin username (leave empty to use an API token instead)"
+}
+if ($User) {
+    $password = $env:FGT_PASSWORD
+    if (-not $password) { $password = Read-Secret "Password for $User" }
+    if (-not $password) { Stop-Collector "No password given." }
+} elseif (-not $token) {
+    $token = Read-Secret "FortiGate API token"
+    if (-not $token) { Stop-Collector "No API token given." }
+}
 
 # TLS 1.2 for Windows PowerShell 5.1; certificate check off only when asked for
 $isPs7 = $PSVersionTable.PSVersion.Major -ge 6
@@ -77,10 +97,13 @@ public static class FwauditTrustAll {
 }
 $extra = @{ UseBasicParsing = $true }
 if ($isPs7 -and $Insecure) { $extra.SkipCertificateCheck = $true }
-$auth = @{ Authorization = "Bearer $token" }
+$auth = @{}
+$ws = $null
+if ($token) { $auth.Authorization = "Bearer $token" }
 
 function Get-Fgt([string]$path, [string]$method = "GET", [string]$body = $null, [switch]$Soft) {
     $p = @{ Uri = "https://$FgtHost$path"; Headers = $auth; Method = $method; TimeoutSec = 120 } + $extra
+    if ($ws) { $p.WebSession = $ws }
     if ($body) { $p.Body = $body; $p.ContentType = "application/json" }
     try {
         $r = Invoke-WebRequest @p
@@ -93,7 +116,10 @@ function Get-Fgt([string]$path, [string]$method = "GET", [string]$body = $null, 
         if ($resp) {
             $code = [int]$resp.StatusCode
             if ($code -eq 405 -or $code -eq 404) { throw "retry" }
-            if ($code -eq 401) { Stop-Collector "The FortiGate rejected the token (401). Check the token and the trusted host on the API admin." }
+            if ($code -eq 401) {
+                if ($ws) { Stop-Collector "The FortiGate did not accept the login session (401). Try an API token instead." }
+                Stop-Collector "The FortiGate rejected the token (401). Check the token and the trusted host on the API admin."
+            }
             if ($code -eq 403) { Stop-Collector "The FortiGate denied access (403) to $path. The API profile is missing read permission." }
             Stop-Collector "The FortiGate answered $code on $path."
         }
@@ -103,6 +129,43 @@ function Get-Fgt([string]$path, [string]$method = "GET", [string]$body = $null, 
         }
         Stop-Collector "Could not connect to ${FgtHost}: $m"
     }
+}
+
+function Connect-Fgt {
+    # Same login as the web GUI: /logincheck returns a session cookie and a CSRF token
+    $script:ws = New-Object Microsoft.PowerShell.Commands.WebRequestSession
+    $body = "ajax=1&username=" + [Uri]::EscapeDataString($User) + "&secretkey=" + [Uri]::EscapeDataString($password)
+    $p = @{ Uri = "https://$FgtHost/logincheck"; Method = "POST"; Body = $body; WebSession = $script:ws
+            ContentType = "application/x-www-form-urlencoded"; TimeoutSec = 60 } + $extra
+    try { $r = Invoke-WebRequest @p } catch {
+        $m = $_.Exception.Message
+        if ($m -match "trust relationship|certificate|SSL") {
+            Stop-Collector "The certificate could not be verified. Run again and answer y to the self-signed question (or use -Insecure)."
+        }
+        Stop-Collector "Could not log in to ${FgtHost}: $m"
+    }
+    $answer = "$($r.Content)".Trim()
+    $csrf = $script:ws.Cookies.GetCookies("https://$FgtHost") | Where-Object { $_.Name -like "ccsrftoken*" } | Select-Object -First 1
+    if (-not $answer.StartsWith("1") -or -not $csrf) {
+        if ($answer.StartsWith("2")) { Stop-Collector "The admin account is locked out after too many attempts. Wait and try again." }
+        if ($answer.StartsWith("3") -or $answer -match "token|two-factor") {
+            Stop-Collector "This admin uses two-factor authentication. Run again and use an API token instead."
+        }
+        Stop-Collector "Login failed: wrong username or password, or this PC is not in the admin's trusted hosts."
+    }
+    $script:auth = @{ "X-CSRFTOKEN" = $csrf.Value.Trim('"') }
+}
+
+function Disconnect-Fgt {
+    if (-not $script:ws) { return }
+    try { [void](Invoke-WebRequest -Uri "https://$FgtHost/logout" -Method POST -WebSession $script:ws -Headers $script:auth -TimeoutSec 20 @extra) } catch {}
+    $script:ws = $null
+}
+
+if ($User) {
+    Write-Host "Logging in to $FgtHost as $User ..."
+    Connect-Fgt
+    $password = $null
 }
 
 Write-Host "Fetching config from $FgtHost ..."
@@ -120,6 +183,7 @@ if (-not ($head.StartsWith("#config-version") -or $head.StartsWith("config "))) 
 Write-Host "Fetching hit counts ..."
 $hits = Get-Fgt "/api/v2/monitor/firewall/policy?global=1" -Soft
 if (-not $hits) { Write-Host "  Warning: no hit counts. Continuing without them." -ForegroundColor Yellow }
+Disconnect-Fgt
 $token = $null; $auth = $null
 
 $stamp = Get-Date -Format "yyyyMMdd-HHmm"

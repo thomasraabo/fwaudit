@@ -1,22 +1,26 @@
 #!/usr/bin/env python3
 """fwaudit collector: fetches config and hit counts from a FortiGate via the REST API and sends them to fwaudit.
 
-Run it on the consultant's own laptop while on the customer's network/VPN. The API token never leaves the
-laptop: only the config (with secrets encrypted as on the device) and the hit counts are sent on.
+Run it on the consultant's own laptop while on the customer's network/VPN. Your login never leaves the
+laptop: it is only sent to the FortiGate. Only the config (with secrets encrypted as on the device) and
+the hit counts are sent to fwaudit.
 
 Usage:
   python3 fwaudit-collect.py --host 10.0.0.1 --customer "Customer Ltd"
   python3 fwaudit-collect.py --host 10.0.0.1 --save-only          # save files locally, upload yourself
   python3 fwaudit-collect.py --host fgt.customer.local:8443 --insecure  # self-signed certificate
+  python3 fwaudit-collect.py --host 10.0.0.1 --user admin         # log in with an admin account
 
-Token: read from the environment variable FGT_TOKEN or prompted for (not shown on screen).
-Create a REST API admin with a read-only profile (see README) and trusted host = your IP.
+Login: an admin username and password (like the web GUI; a read-only admin is enough, password from
+FGT_PASSWORD or prompted for), or an API token (FGT_TOKEN or prompted for). Secrets are never shown.
+The collector logs out of the FortiGate again when it is done.
 Python 3.8+ standard library only, nothing to install. Windows and macOS users can use the
-PowerShell (.ps1) or shell (.command) collector instead, which need no Python at all.
+Windows (.cmd) or macOS (.command) collector instead, which need no Python at all.
 """
 import argparse
 import datetime
 import getpass
+import http.cookiejar
 import json
 import os
 import ssl
@@ -29,38 +33,85 @@ import uuid
 DEFAULT_SERVER = "https://fwaudit.kloevevej46.dk"
 
 
-def fgt_get(host, path, token, ctx, timeout=60):
-    url = f"https://{host}{path}"
-    req = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}", "Accept": "*/*"})
-    try:
-        with urllib.request.urlopen(req, context=ctx, timeout=timeout) as r:
-            return r.read()
-    except urllib.error.HTTPError as e:
-        if e.code == 401:
-            sys.exit("The FortiGate rejected the token (401). Check the token and the trusted host on the API admin.")
-        if e.code == 403:
-            sys.exit(f"The FortiGate denied access (403) to {path}. The API profile is missing read permission.")
-        if e.code == 405:
-            raise
-        sys.exit(f"The FortiGate answered {e.code} on {path}.")
-    except urllib.error.URLError as e:
+class Fgt:
+    """Talks to the FortiGate with an API token or a GUI-style admin login (session cookie + CSRF token)."""
+
+    def __init__(self, host, ctx, token=None):
+        self.host, self.ctx = host, ctx
+        self.headers = {"Accept": "*/*"}
+        if token:
+            self.headers["Authorization"] = f"Bearer {token}"
+        self.jar = http.cookiejar.CookieJar()
+        self.opener = urllib.request.build_opener(urllib.request.HTTPSHandler(context=ctx),
+                                                  urllib.request.HTTPCookieProcessor(self.jar))
+        self.session = False
+
+    def login(self, user, password):
+        body = urllib.parse.urlencode({"ajax": "1", "username": user, "secretkey": password}).encode()
+        req = urllib.request.Request(f"https://{self.host}/logincheck", data=body, method="POST")
+        try:
+            with self.opener.open(req, timeout=60) as r:
+                answer = r.read().decode(errors="replace").strip()
+        except urllib.error.URLError as e:
+            self._conn_error(e)
+        csrf = next((c.value.strip('"') for c in self.jar if c.name.startswith("ccsrftoken")), None)
+        if answer.startswith("1") and csrf:
+            self.headers["X-CSRFTOKEN"] = csrf
+            self.session = True
+            return
+        if answer.startswith("2"):
+            sys.exit("The admin account is locked out after too many attempts. Wait and try again.")
+        if answer.startswith("3"):
+            sys.exit("This admin uses two-factor authentication. Run again and use an API token instead.")
+        sys.exit("Login failed: wrong username or password, or this machine is not in the admin's trusted hosts.")
+
+    def logout(self):
+        if self.session:
+            try:
+                self.opener.open(urllib.request.Request(f"https://{self.host}/logout", data=b"", method="POST",
+                                                        headers=self.headers), timeout=20).close()
+            except (urllib.error.URLError, OSError):
+                pass
+            self.session = False
+
+    def _conn_error(self, e):
         if isinstance(getattr(e, "reason", None), ssl.SSLCertVerificationError):
             sys.exit("The certificate could not be verified. Use --insecure for a self-signed certificate, "
                      "or --cafile.")
-        sys.exit(f"Could not connect to {host}: {e.reason}")
+        sys.exit(f"Could not connect to {self.host}: {getattr(e, 'reason', e)}")
 
+    def request(self, path, body=None, timeout=120):
+        headers = dict(self.headers)
+        if body is not None:
+            headers["Content-Type"] = "application/json"
+        req = urllib.request.Request(f"https://{self.host}{path}", headers=headers,
+                                     data=json.dumps(body).encode() if body is not None else None,
+                                     method="POST" if body is not None else "GET")
+        try:
+            with self.opener.open(req, timeout=timeout) as r:
+                return r.read()
+        except urllib.error.HTTPError as e:
+            if e.code == 401:
+                sys.exit("The FortiGate did not accept the login session (401). Try an API token instead."
+                         if self.session else
+                         "The FortiGate rejected the token (401). Check the token and the trusted host on the API admin.")
+            if e.code == 403:
+                sys.exit(f"The FortiGate denied access (403) to {path}. The API profile is missing read permission.")
+            if e.code in (404, 405):
+                raise
+            sys.exit(f"The FortiGate answered {e.code} on {path}.")
+        except urllib.error.URLError as e:
+            self._conn_error(e)
 
-def backup(host, token, ctx):
-    # FortiOS 7.6+ uses POST with JSON; older versions use GET with query parameters
-    try:
-        return fgt_get(host, "/api/v2/monitor/system/config/backup?scope=global", token, ctx)
-    except urllib.error.HTTPError:
-        url = f"https://{host}/api/v2/monitor/system/config/backup"
-        req = urllib.request.Request(url, data=json.dumps({"destination": "file", "scope": "global"}).encode(),
-                                     method="POST", headers={"Authorization": f"Bearer {token}",
-                                                             "Content-Type": "application/json"})
-        with urllib.request.urlopen(req, context=ctx, timeout=120) as r:
-            return r.read()
+    def backup(self):
+        # FortiOS 7.6+ uses POST with JSON; older versions use GET with query parameters
+        try:
+            return self.request("/api/v2/monitor/system/config/backup?scope=global")
+        except urllib.error.HTTPError:
+            try:
+                return self.request("/api/v2/monitor/system/config/backup", {"destination": "file", "scope": "global"})
+            except urllib.error.HTTPError as e:
+                sys.exit(f"The FortiGate answered {e.code} when asked for the config backup.")
 
 
 def upload(server, files, fields):
@@ -87,25 +138,35 @@ def main():
     ap.add_argument("--save-only", action="store_true", help="Save files locally instead of uploading")
     ap.add_argument("--insecure", action="store_true", help="Accept a self-signed certificate on the FortiGate")
     ap.add_argument("--cafile", help="CA file for the FortiGate certificate")
+    ap.add_argument("--user", help="Log in with this admin account instead of an API token")
     a = ap.parse_args()
 
-    token = os.environ.get("FGT_TOKEN") or getpass.getpass("FortiGate API-token: ")
     ctx = ssl.create_default_context(cafile=a.cafile)
     if a.insecure:
         ctx.check_hostname = False
         ctx.verify_mode = ssl.CERT_NONE
+    token = os.environ.get("FGT_TOKEN")
+    if a.user:
+        fgt = Fgt(a.host, ctx)
+        password = os.environ.get("FGT_PASSWORD") or getpass.getpass(f"Password for {a.user}: ")
+        print(f"Logging in to {a.host} as {a.user} ...")
+        fgt.login(a.user, password)
+        del password
+    else:
+        fgt = Fgt(a.host, ctx, token or getpass.getpass("FortiGate API token: "))
+    del token
 
     print(f"Fetching config from {a.host} ...")
-    conf = backup(a.host, token, ctx)
+    conf = fgt.backup()
     if not conf.lstrip().startswith((b"#config-version", b"config ")):
         sys.exit("The answer does not look like a FortiGate config. Check the API profile (sysgrp read).")
     print("Fetching hit counts ...")
     try:
-        hits = fgt_get(a.host, "/api/v2/monitor/firewall/policy?global=1", token, ctx)
-    except SystemExit as e:
+        hits = fgt.request("/api/v2/monitor/firewall/policy?global=1")
+    except (SystemExit, urllib.error.HTTPError) as e:
         print(f"  Warning: {e}. Continuing without hit counts.")
         hits = None
-    del token
+    fgt.logout()
 
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M")
     safe = a.host.replace(":", "_").replace("/", "_")

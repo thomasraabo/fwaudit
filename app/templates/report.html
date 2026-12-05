@@ -8,7 +8,7 @@
 <form id="rf" method="post" data-rid="{{ rid }}">
 {% if not export %}
 <div class="toolbar">
-  <span class="exp">Expires in {{ expires }} min. Each button shows the output here and downloads the file.</span>
+  <span class="exp">Expires in {{ expires }} min. Each button shows the output, with a button to download the file.</span>
   {% for k, o in OUTPUTS.items() %}
   <button class="btn{% if k == 'report' %} primary{% endif %}" formaction="{{ url_for('view', rid=rid, kind=k) }}">{{ o[0] }}</button>
   {% endfor %}
@@ -140,7 +140,7 @@
         <p>{{ x.detail }}</p><p class="small"><i>Recommendation:</i> {{ x.recommendation }}</p>
         {% if x.cli %}<pre class="code">{{ x.cli }}</pre><p class="hint">AI suggestion. Verify syntax and names before use.</p>{% endif %}</div>{% endfor %}{% endif %}
     {% if ai_result.quick_wins %}<h3>Quick wins</h3><ul>{% for q in ai_result.quick_wins %}<li>{{ q }}</li>{% endfor %}</ul>{% endif %}
-    <p class="hint">Model: {{ ai_result.model }}. AI can be wrong. The consultant is responsible for the report.</p>
+    <p class="hint">Model: {{ ai_result.model }}.{% if ai_result.note %} {{ ai_result.note }}{% endif %} AI can be wrong. The consultant is responsible for the report.</p>
   {% elif not export %}
     <p>The AI reviews the whole rule base and architecture and finds improvements the rule engine does not catch. It only
       receives an anonymised overview: no secrets, public IPs replaced, comments and hostnames removed.</p>

@@ -30,14 +30,17 @@
 </form>
 <section class="cols3">
   <div class="card"><h3>Collect directly from the firewall</h3>
-    <p>Run the collector on your own laptop on the customer's network. It fetches the config and hit counts with a
-      read-only API token and sends them here. The token never leaves your laptop. Nothing to install.</p>
+    <p>Run the collector on your own laptop on the customer's network. Log in with an admin username and password
+      (read-only is enough) or an API token. It fetches the config and hit counts, sends them here and logs out
+      again. Your login is only sent to the firewall. Nothing to install.</p>
     <div class="dl">
-      <a class="btn" href="{{ url_for('collector', os_='windows') }}">Windows (PowerShell)</a>
+      <a class="btn" href="{{ url_for('collector', os_='windows') }}">Windows</a>
       <a class="btn" href="{{ url_for('collector', os_='mac') }}">macOS</a>
       <a class="btn" href="{{ url_for('collector', os_='python') }}">Python</a>
     </div>
-    <p class="hint"><b>Windows:</b> right-click the .ps1 file and choose <i>Run with PowerShell</i>.<br>
+    <p class="hint"><b>Windows:</b> double-click <code>fwaudit-collect.cmd</code>. If SmartScreen warns, choose
+      <i>More info</i> → <i>Run anyway</i>. (Plain <a href="{{ url_for('collector', os_='powershell') }}">PowerShell script</a>:
+      <code>powershell -ExecutionPolicy Bypass -File .\fwaudit-collect.ps1</code>)<br>
       <b>macOS:</b> in Terminal run <code>bash ~/Downloads/fwaudit-collect.command</code>.</p></div>
   <div class="card"><h3>Confidentiality</h3>
     <p>Nothing is stored on disk. The report is kept in memory for {{ ttl }} minutes. Secrets (PSKs, passwords,
