@@ -1,4 +1,4 @@
-"""Branding. Logoer indlejres som data-URI, så den eksporterede rapport er én selvstændig fil."""
+"""Branding. Logos are embedded as data URIs so the exported report is one self-contained file."""
 import base64
 import os
 

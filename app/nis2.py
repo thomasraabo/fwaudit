@@ -1,25 +1,25 @@
-"""NIS2-direktivet (EU 2022/2555), artikel 21, stk. 2: minimumsforanstaltninger."""
+"""The NIS2 Directive (EU 2022/2555), Article 21(2): minimum measures."""
 
 AREAS = {
-    "a": "Risikoanalyse og politikker for informationssikkerhed",
-    "b": "Håndtering af hændelser",
-    "c": "Driftskontinuitet, backup og krisestyring",
-    "d": "Forsyningskædesikkerhed",
-    "e": "Sikkerhed ved anskaffelse, udvikling og vedligehold, herunder sårbarhedshåndtering",
-    "f": "Vurdering af foranstaltningernes effektivitet",
-    "g": "Grundlæggende cyberhygiejne og træning",
-    "h": "Kryptografi og kryptering",
-    "i": "Personalesikkerhed, adgangsstyring og styring af aktiver",
-    "j": "Multifaktorgodkendelse og sikret kommunikation",
+    "a": "Risk analysis and information system security policies",
+    "b": "Incident handling",
+    "c": "Business continuity, backup management and crisis management",
+    "d": "Supply chain security",
+    "e": "Security in acquisition, development and maintenance, including vulnerability handling",
+    "f": "Assessing the effectiveness of security measures",
+    "g": "Basic cyber hygiene and training",
+    "h": "Cryptography and encryption",
+    "i": "Human resources security, access control and asset management",
+    "j": "Multi-factor authentication and secured communications",
 }
 
 SEVERITIES = ["critical", "high", "medium", "low", "info"]
-SEV_DA = {"critical": "Kritisk", "high": "Høj", "medium": "Middel", "low": "Lav", "info": "Info"}
+SEV_LABEL = {"critical": "Critical", "high": "High", "medium": "Medium", "low": "Low", "info": "Info"}
 SEV_WEIGHT = {"critical": 15, "high": 7, "medium": 3, "low": 1, "info": 0}
 
 
 def coverage(findings):
-    """Pr. NIS2-område: antal fund og værste alvor (kun fund med status 'åben')."""
+    """Per NIS2 area: number of findings and worst severity."""
     out = {}
     for k, label in AREAS.items():
         hits = [f for f in findings if k in f.nis2]

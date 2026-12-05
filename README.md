@@ -1,82 +1,95 @@
 # fwaudit
 
-Firewall-audit på 5 minutter. Upload en FortiGate- eller FortiManager-konfiguration og få en rapport med fund,
-prioriteret efter risiko og koblet til NIS2 (artikel 21, stk. 2) og Fortinets best practice. Du får også et
-ændringsscript med rollback og en rettet config.
+Firewall audit in 5 minutes. Upload a FortiGate or FortiManager configuration and get a report with findings,
+prioritised by risk and mapped to NIS2 (Article 21(2)) and Fortinet best practice. You also get a change
+script with rollback and a corrected config.
 
-Kører på https://fwaudit.kloevevej46.dk (samme server som madplanen). Se [docs/DEPLOY.md](docs/DEPLOY.md).
+Runs at https://fwaudit.kloevevej46.dk. See [docs/DEPLOY.md](docs/DEPLOY.md).
 
-## Hvad toolet gør
+## What the tool does
 
-**Forstår konfigurationen**
-- Parser FortiOS CLI (FortiGate backup og FortiManager CLI-eksport), også multi-VDOM og certifikater over flere linjer.
-- Opløser adresser, grupper, services, zoner og VIP'er til rigtige IP- og port-mængder, så regler kan sammenlignes.
-- Overblik: interfaces og roller, trafik mellem zoner, VPN'er, sikkerhedsprofiler, logning og administratorer.
+**Understands the configuration**
+- Parses FortiOS CLI (FortiGate backup and FortiManager CLI export), including multi-VDOM and multi-line certificates.
+- Resolves addresses, groups, services, zones and VIPs into real IP and port sets, so policies can be compared.
+- Overview: interfaces and roles, traffic between zones, VPNs, security profiles, logging and administrators.
 
-**Fund (48 kontroller)**
-- Regelsæt: any-any, bred adgang fra internettet, service ALL, skyggede og overflødige regler, VIP'er der
-  eksponerer alle porte eller RDP/SMB/SSH, regler uden dokumentation.
-- Logging: regler uden log, implicit deny, central log (FortiAnalyzer/syslog/cloud), ukrypteret syslog, NTP.
-- Sikkerhedsprofiler: udgående trafik uden AV/IPS/webfilter, indgående uden IPS, DoS-politik.
-- Administration: http/telnet, administration på WAN, trusted hosts, MFA, standardkontoen admin, timeout,
-  strong-crypto, TLS-versioner, lockout, password policy, SNMP, USB auto-install, banner.
-- VPN: svage IKE/IPsec-algoritmer og DH-grupper, IKEv1 og aggressive mode, PSK på dial-up, PFS, DPD,
-  SSL VPN (Fortinet anbefaler IPsec eller ZTNA), brugere uden MFA.
-- System: firmwareversion, signaturopdatering, HA.
-- Oprydning: ubrugte objekter, dubletter, deaktiverede regler. Med hitcounts: regler uden hits og forældede regler.
+**Findings (48 checks)**
+- Rule base: any-any, broad access from the internet, service ALL, shadowed and redundant policies, VIPs that
+  expose all ports or RDP/SMB/SSH, undocumented policies.
+- Logging: policies without logging, implicit deny, central logging (FortiAnalyzer/syslog/cloud), unencrypted syslog, NTP.
+- Security profiles: outbound traffic without AV/IPS/web filter, inbound without IPS, DoS policy.
+- Administration: http/telnet, administration on WAN, trusted hosts, MFA, the default admin account, timeout,
+  strong-crypto, TLS versions, lockout, password policy, SNMP, USB auto-install, banner.
+- VPN: weak IKE/IPsec algorithms and DH groups, IKEv1 and aggressive mode, PSK on dial-up, PFS, DPD,
+  SSL VPN (Fortinet recommends IPsec or ZTNA), users without MFA.
+- System: firmware version, signature updates, HA.
+- Housekeeping: unused objects, duplicates, disabled policies. With hit counts: policies without hits and stale policies.
 
-Hvert fund har en forklaring på almindeligt dansk (hvad, betydning, anbefaling), NIS2-område og en rettelse.
-Tjeklisten viser også, hvad der er bestået.
+Each finding has a plain-language explanation (what, why it matters, recommendation), a NIS2 area and a fix.
+The checklist also shows what passed.
 
-**Rettelser**
-- Hver rettelse er markeret: *Sikker* (valgt på forhånd), *Kræver vurdering* (kan påvirke drift, fx lukke en tunnel
-  eller låse admin ude) eller *Manuel* (kræver input eller redesign, står kun som vejledning).
-- Ændringsscript med kommentarer og rollback-script, som sætter værdierne tilbage til den uploadede config.
-- Rettet fuld config: de valgte rettelser flettes ind i den originale config. Hemmeligheder bevares.
-- Change plan til CAB med risiko, påvirkning og verifikation pr. trin.
+**Fixes**
+- Each fix is marked *Safe* (pre-selected), *Needs review* (may affect operations, e.g. drop a tunnel or lock
+  out an admin) or *Manual* (needs input or a redesign, shown as guidance only).
+- Change script with comments, and a rollback script that sets the values back to the uploaded config.
+- Corrected full config: the selected fixes are merged into the original config. Secrets are kept.
+- Change plan for the CAB with risk, impact and verification per step.
 
-**AI-anbefalinger (OpenRouter)**
-- AI'en får et anonymiseret overblik over hele regelsættet og arkitekturen og finder forbedringer, regelmotoren
-  ikke fanger, laver en prioriteret handlingsplan, en NIS2-vurdering og et ledelsesresumé.
-- Anbefalet gratis model: `nvidia/nemotron-3-super-120b-a12b:free`. Reserve: `google/gemma-4-31b-it:free`.
-  Skift under Indstillinger.
+**AI recommendations (OpenRouter)**
+- The AI receives an anonymised overview of the whole rule base and architecture, finds improvements the rule
+  engine does not catch, and writes a prioritised action plan, a NIS2 assessment and a management summary.
+- Recommended free model: `nvidia/nemotron-3-super-120b-a12b:free`. Fallback: `google/gemma-4-31b-it:free`.
+  Change it under Settings.
 
-**Til konsulenten**
-- Kunde, enhed, konsulent og change-nr. på rapporten.
-- Status pr. fund (Åben, Rettes, Accepteret risiko, Ikke relevant) og en note. Accepterede risici kommer med i
-  rapporten med begrundelse, men ikke i ændringerne.
-- Sammenligning med en tidligere config: hvad er rettet, og hvad er nyt.
-- Eksport: rapport i NetNordic-design (HTML, print til PDF med forside og sidetal), CSV til tickets, JSON til arkiv.
-- Collector-script, der henter config og hitcounts direkte fra firewallen (se nedenfor).
+**For the consultant**
+- Customer, device, consultant and change number on the report.
+- Status per finding (Open, To be fixed, Accepted risk, Not applicable) and a note. Accepted risks are included in
+  the report with the justification, but not in the changes.
+- Comparison with a previous config: what has been fixed and what is new.
+- Every output button shows the result on a page in the tool **and** downloads the file at the same time:
+  report in NetNordic design (HTML and PDF with cover page and page numbers), change script, rollback,
+  corrected config, change plan, CSV for tickets and JSON for the archive.
+- Collectors for Windows, macOS and Python that fetch config and hit counts directly from the firewall (see below).
 
-## Fortrolighed
+## Confidentiality
 
-- Intet gemmes på disk. En audit ligger i hukommelsen i 60 minutter og slettes derefter. Kun settings.json
-  (OpenRouter-nøgle og model) gemmes.
-- Hemmeligheder (ENC-værdier, PSK, certifikater) vises aldrig i rapporten.
-- Til AI sendes aldrig rå config. Hemmeligheder, kommentarer, beskrivelser, hostnavne, FQDN'er og VPN-modparter
-  fjernes. Offentlige IP'er erstattes med dokumentationsadresser. Bruger- og adminnavne erstattes altid.
-  *Streng anonymisering* erstatter også navne på objekter, regler og interfaces.
-- **Gratis modeller på OpenRouter logger input hos udbyderen.** Brug kun AI på kundedata, når det er aftalt med kunden,
-  eller brug en betalt model uden logning.
-- Der er ingen login på selve toolet. Rapport-adresser er tilfældige og kan ikke gættes. Indstillinger kræver
-  admin-kode. Uploads og AI-kald er begrænset pr. IP.
+- Nothing is stored on disk. An audit is kept in memory for 60 minutes and then deleted. Only settings.json
+  (OpenRouter key and model) is stored.
+- Secrets (ENC values, PSKs, certificates) are never shown in the report.
+- Raw config is never sent to the AI. Secrets, comments, descriptions, hostnames, FQDNs and VPN peers are removed.
+  Public IPs are replaced with documentation addresses. User and admin names are always replaced.
+  *Strict anonymisation* also replaces the names of objects, policies and interfaces.
+- **Free models on OpenRouter log input at the provider.** Only use AI on customer data when this has been agreed
+  with the customer, or use a paid model without logging.
+- There is no login on the tool itself. Report addresses are random and cannot be guessed. Settings require the
+  admin password. Uploads and AI calls are rate limited per IP.
 
-## Collector: hent direkte fra firewallen
+## Collector: fetch directly from the firewall
 
-`fwaudit-collect.py` (hentes fra forsiden) køres på konsulentens egen maskine, mens den er på kundens net eller VPN.
-Den henter config og hitcounts med et read-only API-token og sender dem til fwaudit. Tokenet forlader aldrig maskinen.
-Kun Python 3, intet at installere.
+The collector runs on the consultant's own laptop while on the customer's network or VPN. It fetches the config and
+hit counts with a read-only API token and sends them to fwaudit. The token never leaves the laptop.
+Download it from the front page. **Nothing to install** on Windows or macOS.
 
-```bash
-python3 fwaudit-collect.py --host 10.0.0.1 --customer "Kunde A/S"
+| OS | File | How to run |
+|----|------|------------|
+| Windows | `fwaudit-collect.ps1` | Right-click, *Run with PowerShell*, and answer the questions. Uses the PowerShell built into Windows (5.1 or 7). |
+| macOS | `fwaudit-collect.command` | In Terminal: `bash ~/Downloads/fwaudit-collect.command`. Uses bash and curl from macOS. Also works on Linux. |
+| Any | `fwaudit-collect.py` | `python3 fwaudit-collect.py --host 10.0.0.1 --customer "Customer Ltd"`. Python 3.8+ standard library only. |
+
+Non-interactive use:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\fwaudit-collect.ps1 -FgtHost 10.0.0.1 -Customer "Customer Ltd" -Insecure
 ```
 
 ```bash
-python3 fwaudit-collect.py --host 10.0.0.1 --save-only
+bash fwaudit-collect.command --host 10.0.0.1 --customer "Customer Ltd" --insecure
 ```
 
-Opret en read-only API-bruger på FortiGate (erstat IP med konsulentens):
+`-SaveOnly` / `--save-only` saves the files in Downloads instead of uploading them. The token can also be given in
+the environment variable `FGT_TOKEN`.
+
+Create a read-only API user on the FortiGate (replace the IP with the consultant's):
 
 ```
 config system accprofile
@@ -107,17 +120,17 @@ end
 execute api-user generate-key fwaudit
 ```
 
-Slet API-brugeren igen efter audit'en. Test profilen på jeres første enhed: på nogle versioner kræver
-config-backup via API flere rettigheder, og på multi-VDOM kræver `scope=global` global adgang.
+Delete the API user again after the audit. Test the profile on your first device: on some versions a config
+backup via the API needs more permissions, and on multi-VDOM `scope=global` needs global access.
 
-## Kør lokalt
+## Run locally
 
 ```bash
 cp .env.example .env
 docker compose up -d --build
 ```
 
-Åbn http://localhost:8081.
+Open http://localhost:8081.
 
 Tests:
 
@@ -125,15 +138,16 @@ Tests:
 docker compose --profile test run --rm --build test
 ```
 
-## Opbygning
+## Structure
 
-- `app/fortiparse.py`: parser, serializer og fletning af CLI.
-- `app/objects.py`: adresser, services og interfaces som mængder.
-- `app/checks.py`: alle kontroller. `app/catalog.py`: listen til tjeklisten.
-- `app/remediate.py`: ændringsscript, rollback, change plan og rettet config.
-- `app/ai.py` og `app/anonymize.py`: OpenRouter og anonymisering.
-- `app/hitcounts.py`: hitcounts fra FortiGates REST API.
-- `app/collector/fwaudit-collect.py`: collector-scriptet.
-- `app/brand.py` og `app/static/netnordic-logo-*.png`: branding.
+- `app/fortiparse.py`: parser, serializer and CLI merging.
+- `app/objects.py`: addresses, services and interfaces as sets.
+- `app/checks.py`: all checks. `app/catalog.py`: the list for the checklist.
+- `app/remediate.py`: change script, rollback, change plan and corrected config.
+- `app/ai.py` and `app/anonymize.py`: OpenRouter and anonymisation.
+- `app/hitcounts.py`: hit counts from the FortiGate REST API.
+- `app/collector/`: the collectors for Windows (`.ps1`), macOS (`.command`) and Python (`.py`).
+- `app/templates/view.html`: the output page (preview plus download).
+- `app/brand.py` and `app/static/netnordic-logo-*.png`: branding.
 
-Versioner følger [Semantic Versioning](https://semver.org). Ændringer står i [CHANGELOG.md](CHANGELOG.md).
+Versions follow [Semantic Versioning](https://semver.org). Changes are listed in [CHANGELOG.md](CHANGELOG.md).

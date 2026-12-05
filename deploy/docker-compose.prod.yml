@@ -1,8 +1,8 @@
-# Produktion på serveren, bag den fælles Caddy (/srv/caddy, se madplan-repoet deploy/caddy).
-# Sæt i .env på serveren:  COMPOSE_FILE=docker-compose.yml:deploy/docker-compose.prod.yml
+# Production on the server, behind the shared Caddy (/srv/caddy, see the madplan repo deploy/caddy).
+# Set in .env on the server:  COMPOSE_FILE=docker-compose.yml:deploy/docker-compose.prod.yml
 services:
   web:
-    ports: !reset []          # kun via Caddy, ingen port direkte på serveren
+    ports: !reset []          # only via Caddy, no port directly on the server
     environment:
       BEHIND_PROXY: "1"
       COOKIE_SECURE: "1"

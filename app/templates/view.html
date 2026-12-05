@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}{{ label }} · {{ meta.customer or '' }} {{ meta.device or '' }}{% endblock %}
+{% block main %}
+<div class="toolbar">
+  <a class="btn" href="{{ url_for('report', rid=rid) }}">← Back to report</a>
+  <span class="exp">{{ label }} · <code>{{ filename }}</code> · expires in {{ expires }} min.</span>
+  {% if how == 'text' %}<button class="btn" type="button" id="copy">Copy</button>{% endif %}
+  <a class="btn primary" id="dl" href="{{ url_for('file', rid=rid, kind=kind) }}" download="{{ filename }}"
+     data-auto="1">Download file</a>
+</div>
+<p class="hint" id="dlnote">The download starts automatically. If it does not, click <b>Download file</b>.</p>
+<section class="card view">
+  <h2>{{ label }}</h2>
+  {% if how == 'text' %}
+    <pre class="code" id="content">{{ body }}</pre>
+  {% elif how == 'table' %}
+    <div class="scroll"><table class="tbl small"><thead><tr>{% for h in rows[0] %}<th>{{ h }}</th>{% endfor %}</tr></thead>
+      <tbody>{% for r in rows[1:] %}<tr>{% for c in r %}<td>{{ c }}</td>{% endfor %}</tr>{% endfor %}</tbody></table></div>
+  {% else %}
+    <iframe class="preview" src="{{ url_for('file', rid=rid, kind=kind, inline=1) }}" title="{{ label }}"></iframe>
+  {% endif %}
+</section>
+{% endblock %}

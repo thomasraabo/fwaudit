@@ -1,8 +1,8 @@
-"""AI-anbefalinger via OpenRouter.
+"""AI recommendations via OpenRouter.
 
-Der sendes ALDRIG rå konfiguration. Kun et anonymiseret overblik: hemmeligheder fjernet, offentlige IP'er
-erstattet, kommentarer/hostnavne fjernet og (valgfrit) objekt- og regelnavne erstattet med koder.
-Gratis modeller på OpenRouter logger prompts hos udbyderen.
+Raw configuration is NEVER sent. Only an anonymised overview: secrets removed, public IPs replaced,
+comments/hostnames removed and (optionally) object and policy names replaced with codes.
+Free models on OpenRouter log prompts at the provider.
 """
 import json
 import re
@@ -16,7 +16,7 @@ from overview import policy_table
 
 API = "https://openrouter.ai/api/v1"
 UA = "fwaudit/1.0 (self-hosted)"
-# Valgt december 2026: stort kontekstvindue, god til lange strukturerede input og JSON-svar.
+# Chosen December 2026: large context window, good at long structured input and JSON answers.
 DEFAULT_MODEL = "nvidia/nemotron-3-super-120b-a12b:free"
 FALLBACK_MODEL = "google/gemma-4-31b-it:free"
 MAX_PROMPT_CHARS = 120_000
@@ -28,7 +28,7 @@ class AIError(Exception):
 
 
 class Namer:
-    """Erstatter navne med koder (streng anonymisering)."""
+    """Replaces names with codes (strict anonymisation)."""
     KEEP = {"all", "any", "ALL", "none", "always", "accept", "deny", "virtual-wan-link", "ssl.root"}
 
     def __init__(self, enabled):
@@ -55,7 +55,7 @@ class Namer:
 def build_context(audit, strict=False):
     ipm = IpMapper()
     nm = Namer(strict)
-    people = Namer(True)  # bruger- og adminnavne er persondata og sendes aldrig
+    people = Namer(True)  # user and admin names are personal data and are never sent
     ov = audit.overview
     ctx_out = {
         "device": {"model": ov["model"], "fortios": ov["version"], "build": ov["build"], "ha": ov["ha"],
@@ -76,7 +76,7 @@ def build_context(audit, strict=False):
         grps = [f"{nm(g.name)}=[{','.join(nm(m) for m in g.getall('member'))}]"
                 for g in c.cfg_edits("firewall addrgrp")[:150]]
         vips = [f"{nm(e.name)}: {ipm.text(e.get('extip', ''))}->{' '.join(e.getall('mappedip'))}"
-                f"{' port ' + e.get('extport', '') if e.get('portforward') == 'enable' else ' (alle porte)'}"
+                f"{' port ' + e.get('extport', '') if e.get('portforward') == 'enable' else ' (all ports)'}"
                 for e in c.cfg_edits("firewall vip")[:100]]
         rows = []
         for r in policy_table(c):
@@ -101,19 +101,19 @@ def build_context(audit, strict=False):
         })
     def t(s):
         s = nm.text(ipm.text(s))
-        return re.sub(r" «[^»]*»", "", s) if strict else s  # regelnavne
+        return re.sub(r" «[^»]*»", "", s) if strict else s  # policy names
     findings = [{"id": f.check, "severity": f.severity, "title": t(f.title),
-                 "objects": [people(o, "bruger") if f.check in PERSON_CHECKS else t(o) for o in f.objects[:15]]}
+                 "objects": [people(o, "user") if f.check in PERSON_CHECKS else t(o) for o in f.objects[:15]]}
                 for f in audit.findings]
     return ctx_out, findings
 
 
 SYSTEM = (
-    "Du er senior sikkerhedskonsulent med speciale i Fortinet FortiGate (NSE 7-niveau) og NIS2. Du laver "
-    "audit af firewall-konfigurationer for danske virksomheder. Du følger Fortinets best practice og "
-    "hardening guide samt CIS-benchmark for FortiGate. Du skriver klart og konkret dansk uden fyld. "
-    "Du opfinder aldrig fakta: kan noget ikke ses af data, så sig det. CLI skal være gyldig FortiOS-syntaks "
-    "for den angivne version.")
+    "You are a senior security consultant specialising in Fortinet FortiGate (NSE 7 level) and NIS2. You "
+    "audit firewall configurations for European organisations. You follow Fortinet's best practice and "
+    "hardening guide as well as the CIS benchmark for FortiGate. You write clear, concrete English without "
+    "filler. You never invent facts: if something cannot be seen in the data, say so. CLI must be valid "
+    "FortiOS syntax for the given version.")
 
 
 def prompt(ctx, findings):
@@ -127,24 +127,25 @@ def prompt(ctx, findings):
         body = json.dumps({"config_overview": ctx, "rule_engine_findings": findings}, ensure_ascii=False,
                           separators=(",", ":"))[:MAX_PROMPT_CHARS]
     return (
-        "Her er et anonymiseret overblik over en FortiGate-konfiguration og de fund, vores regelmotor allerede "
-        "har lavet. Reglerne står i evalueringsrækkefølge.\n\n" + body + "\n\n"
-        "Opgave:\n"
-        "1. Forstå arkitekturen: zoner, segmentering, publicerede tjenester, VPN, administration.\n"
-        "2. Find forbedringer, regelmotoren IKKE har fundet (fx manglende segmentering mellem interne net, "
-        "regler der kan samles, server-net der kan nå internettet frit, manglende local-in policy, "
-        "manglende geo-blokering af publicerede tjenester, SD-WAN, ZTNA-muligheder). Gentag ikke fundene.\n"
-        "3. Prioritér de 5-8 vigtigste handlinger samlet set, med begrundelse i risiko.\n"
-        f"4. Vurdér NIS2 artikel 21, stk. 2 ({areas}) ud fra hvad konfigurationen kan vise. "
-        "Status: ok, delvis, mangler eller kan_ikke_vurderes.\n"
-        "5. Skriv en kort ledelsesopsummering (3-5 sætninger, uden teknisk jargon).\n\n"
-        "Svar KUN med ét JSON-objekt på formen:\n"
-        '{"management_summary":"...","architecture":"kort teknisk beskrivelse af opbygningen",'
-        '"priorities":[{"title":"...","why":"...","how":"...","effort":"lav|middel|høj","nis2":["i"],'
+        "Here is an anonymised overview of a FortiGate configuration and the findings our rule engine has "
+        "already produced. The policies are listed in evaluation order.\n\n" + body + "\n\n"
+        "Task:\n"
+        "1. Understand the architecture: zones, segmentation, published services, VPN, administration.\n"
+        "2. Find improvements the rule engine has NOT found (e.g. missing segmentation between internal "
+        "networks, policies that can be consolidated, server networks with free internet access, missing "
+        "local-in policy, missing geo-blocking of published services, SD-WAN, ZTNA opportunities). Do not "
+        "repeat the existing findings.\n"
+        "3. Prioritise the 5-8 most important actions overall, justified by risk.\n"
+        f"4. Assess NIS2 Article 21(2) ({areas}) based on what the configuration can show. "
+        "Status: ok, partial, missing or cannot_assess.\n"
+        "5. Write a short management summary (3-5 sentences, no technical jargon).\n\n"
+        "Answer ONLY with one JSON object of the form:\n"
+        '{"management_summary":"...","architecture":"short technical description of the design",'
+        '"priorities":[{"title":"...","why":"...","how":"...","effort":"low|medium|high","nis2":["i"],'
         '"related":["FW-001"]}],'
         '"additional_findings":[{"title":"...","severity":"critical|high|medium|low","detail":"...",'
-        '"recommendation":"...","cli":"FortiOS CLI eller tom streng"}],'
-        '"nis2":[{"area":"a","status":"ok|delvis|mangler|kan_ikke_vurderes","comment":"..."}],'
+        '"recommendation":"...","cli":"FortiOS CLI or empty string"}],'
+        '"nis2":[{"area":"a","status":"ok|partial|missing|cannot_assess","comment":"..."}],'
         '"quick_wins":["..."]}')
 
 
@@ -173,11 +174,11 @@ def free_models(get=_get):
 
 
 ERRORS = {
-    401: "OpenRouter-nøglen virker ikke. Tjek den under Indstillinger.",
-    402: "Der er ikke kredit nok på OpenRouter-kontoen til den model.",
-    403: "OpenRouter afviste forespørgslen (tjek privatlivsindstillinger for gratis modeller på openrouter.ai).",
-    404: "Modellen findes ikke længere på OpenRouter. Vælg en anden under Indstillinger.",
-    429: "OpenRouters gratis loft er nået, eller modellen er overbelastet. Prøv igen om lidt.",
+    401: "The OpenRouter key does not work. Check it under Settings.",
+    402: "There is not enough credit on the OpenRouter account for that model.",
+    403: "OpenRouter rejected the request (check the privacy settings for free models on openrouter.ai).",
+    404: "The model no longer exists on OpenRouter. Choose another one under Settings.",
+    429: "OpenRouter's free limit has been reached, or the model is overloaded. Try again shortly.",
 }
 
 
@@ -186,7 +187,7 @@ def parse_json(text):
     text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text)
     start = text.find("{")
     if start < 0:
-        raise AIError("AI-svaret indeholdt ikke JSON.")
+        raise AIError("The AI answer contained no JSON.")
     depth, instr, esc = 0, False, False
     for i in range(start, len(text)):
         c = text[i]
@@ -208,11 +209,11 @@ def parse_json(text):
                     return json.loads(text[start:i + 1])
                 except ValueError:
                     break
-    raise AIError("AI-svaret var ikke gyldig JSON. Prøv igen eller vælg en anden model.")
+    raise AIError("The AI answer was not valid JSON. Try again or choose another model.")
 
 
 def clean(res):
-    """Sørg for at strukturen altid er som forventet, så skabelonen ikke fejler."""
+    """Make sure the structure is always as expected, so the template does not fail."""
     def s(v):
         return v if isinstance(v, str) else ("" if v is None else str(v))
 
@@ -239,7 +240,7 @@ def clean(res):
 
 def analyse(audit, api_key, model=None, fallback=None, strict=False, post=_post):
     if not api_key:
-        raise AIError("Der er ingen OpenRouter-nøgle. Indsæt den under Indstillinger.")
+        raise AIError("There is no OpenRouter key. Add it under Settings.")
     ctx, findings = build_context(audit, strict)
     msgs = [{"role": "system", "content": SYSTEM}, {"role": "user", "content": prompt(ctx, findings)}]
     models = [m for m in (model or DEFAULT_MODEL, fallback or FALLBACK_MODEL) if m]
@@ -253,24 +254,24 @@ def analyse(audit, api_key, model=None, fallback=None, strict=False, post=_post)
             except urllib.error.HTTPError as e:
                 if e.code != 400:
                     raise
-                body.pop("response_format")  # ikke alle gratis modeller kan det
+                body.pop("response_format")  # not all free models support it
                 resp = post(body, api_key)
             if "error" in resp:
                 code = (resp["error"] or {}).get("code")
-                last = AIError(ERRORS.get(code, f"Modellen {m} gav en fejl."))
+                last = AIError(ERRORS.get(code, f"The model {m} returned an error."))
                 continue
             text = resp["choices"][0]["message"].get("content") or ""
             out = clean(parse_json(text))
             out["model"] = m
             return out
         except urllib.error.HTTPError as e:
-            last = AIError(ERRORS.get(e.code, f"OpenRouter svarede med fejl {e.code}."))
+            last = AIError(ERRORS.get(e.code, f"OpenRouter answered with error {e.code}."))
             if e.code in (401, 402):
                 break
         except (urllib.error.URLError, TimeoutError):
-            last = AIError("Kunne ikke få forbindelse til OpenRouter. Prøv igen senere.")
+            last = AIError("Could not connect to OpenRouter. Try again later.")
         except (KeyError, IndexError, TypeError):
-            last = AIError("OpenRouter gav ikke noget brugbart svar.")
+            last = AIError("OpenRouter did not return a usable answer.")
         except AIError as e:
             last = e
-    raise last or AIError("AI-analysen fejlede.")
+    raise last or AIError("The AI analysis failed.")

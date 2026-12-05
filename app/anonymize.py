@@ -1,4 +1,4 @@
-"""Fjerner hemmeligheder og anonymiserer data, før noget vises eller sendes til en AI-model."""
+"""Removes secrets and anonymises data before anything is shown or sent to an AI model."""
 import ipaddress
 import re
 
@@ -17,7 +17,7 @@ def is_secret(key):
 
 
 def mask_tree(root):
-    """Ændrer træet på stedet: hemmelige værdier bliver til ******."""
+    """Changes the tree in place: secret values become ******."""
     from fortiparse import Token
     for it in root.walk():
         if isinstance(it, Stmt) and it.cmd == "set" and (is_secret(it.key) or any(
@@ -26,8 +26,8 @@ def mask_tree(root):
 
 
 class IpMapper:
-    """Konsekvent pseudonymisering: offentlige adresser → 203.0.113.x / 198.51.100.x (dokumentationsnet),
-    private beholdes (de siger noget om segmentering, men intet om kunden)."""
+    """Consistent pseudonymisation: public addresses -> 203.0.113.x / 198.51.100.x (documentation ranges),
+    private ones are kept (they say something about segmentation but nothing about the customer)."""
 
     def __init__(self):
         self.map = {}

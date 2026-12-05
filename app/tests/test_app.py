@@ -1,14 +1,22 @@
 import io
 import os
 import re
+import sys
 
+import markupsafe
 import pytest
 
-os.environ["FWAUDIT_ADMIN_PASSWORD"] = "hemmelig-test"
+os.environ["FWAUDIT_ADMIN_PASSWORD"] = "secret-test"
 import app as appmod  # noqa: E402
 
 HERE = os.path.dirname(__file__)
 SAMPLE = open(os.path.join(HERE, "..", "samples", "sample-fortigate.conf"), "rb").read()
+
+try:
+    import weasyprint  # noqa: F401
+    HAVE_PDF = True
+except (ImportError, OSError):
+    HAVE_PDF = False
 
 
 @pytest.fixture
@@ -22,7 +30,7 @@ def c(tmp_path, monkeypatch):
 
 
 def upload(c, **extra):
-    data = {"config": (io.BytesIO(SAMPLE), "fw.conf"), "customer": "Kunde A/S", "consultant": "Thomas", **extra}
+    data = {"config": (io.BytesIO(SAMPLE), "fw.conf"), "customer": "Customer Ltd", "consultant": "Thomas", **extra}
     r = c.post("/upload", data=data, content_type="multipart/form-data")
     assert r.status_code == 302, r.data[:500]
     return r.headers["Location"].rsplit("/", 1)[-1]
@@ -30,8 +38,9 @@ def upload(c, **extra):
 
 def test_index(c):
     r = c.get("/")
-    assert r.status_code == 200 and "Firewall-audit på 5 minutter" in r.text
+    assert r.status_code == 200 and "Firewall audit in 5 minutes" in r.text
     assert "Content-Security-Policy" in r.headers
+    assert "frame-ancestors 'none'" in r.headers["Content-Security-Policy"]
 
 
 def test_health(c):
@@ -43,37 +52,92 @@ def test_upload_and_report(c):
     r = c.get(f"/r/{rid}")
     assert r.status_code == 200
     t = r.text
-    assert "Kunde A/S" in t and "Ret først" in t and "NIS2" in t and "Best practice-tjekliste" in t
-    assert "ENC SH2" not in t  # hemmeligheder vises aldrig... (de står ikke i fund)
+    assert "Customer Ltd" in t and "Fix first" in t and "NIS2" in t and "Best practice checklist" in t
+    assert "ENC SH2" not in t  # secrets are never shown (they are not in the findings)
+    for k in appmod.OUTPUTS:
+        assert f"/r/{rid}/view/{k}" in t
 
 
 def test_upload_errors(c):
     r = c.post("/upload", data={}, content_type="multipart/form-data")
-    assert r.status_code == 400 and "Vælg en konfigurationsfil" in r.text
+    assert r.status_code == 400 and "Choose a configuration file" in r.text
     r = c.post("/upload", data={"config": (io.BytesIO(b"hello world"), "x.txt")}, content_type="multipart/form-data")
-    assert r.status_code == 400 and "ligner ikke" in r.text
+    assert r.status_code == 400 and "does not look like" in r.text
 
 
 def test_unknown_report_404(c):
-    r = c.get("/r/findesikke")
-    assert r.status_code == 404 and "findes ikke længere" in r.text
+    r = c.get("/r/doesnotexist")
+    assert r.status_code == 404 and "no longer exists" in r.text
 
 
 def _form(c, rid):
     html = c.get(f"/r/{rid}").text
     sel = re.findall(r'name="sel" value="([0-9a-f]+)" checked', html)
-    return {"sel": sel, "customer": "Kunde A/S", "consultant": "Thomas", "change": "CHG-42", "device": "FW1"}
+    return {"sel": sel, "customer": "Customer Ltd", "consultant": "Thomas", "change": "CHG-42", "device": "FW1"}
 
 
-@pytest.mark.parametrize("kind,needle", [
-    ("script", "fwaudit ændringsscript"), ("rollback", "ROLLBACK"), ("config", "#config-version=FGT60F"),
-    ("plan", "Change plan"), ("csv", "Kontrol;Alvor"), ("json", '"findings"'), ("report", "Firewall-audit")])
+NEEDLES = [("script", "fwaudit change script"), ("rollback", "ROLLBACK"), ("config", "#config-version=FGT60F"),
+           ("plan", "Change plan"), ("csv", "Check;Severity"), ("json", '"findings"'), ("report", "Firewall audit")]
+
+
+@pytest.mark.parametrize("kind,needle", NEEDLES)
 def test_exports(c, kind, needle):
     rid = upload(c)
     r = c.post(f"/r/{rid}/export/{kind}", data=_form(c, rid))
     assert r.status_code == 200, kind
     assert needle in r.get_data(as_text=True)
-    assert "attachment" in r.headers["Content-Disposition"] and "Kunde_A_S_FW1" in r.headers["Content-Disposition"]
+    assert "attachment" in r.headers["Content-Disposition"] and "Customer_Ltd_FW1" in r.headers["Content-Disposition"]
+
+
+@pytest.mark.parametrize("kind,needle", NEEDLES)
+def test_view_shows_output_and_offers_file(c, kind, needle):
+    rid = upload(c)
+    v = c.post(f"/r/{rid}/view/{kind}", data=_form(c, rid))
+    assert v.status_code == 200
+    t = v.text
+    assert f"/r/{rid}/file/{kind}" in t and 'data-auto="1"' in t and "Back to report" in t
+    if kind in ("script", "rollback", "config", "plan", "json"):
+        assert str(markupsafe.escape(needle)) in t  # shown on the page
+    if kind == "csv":
+        assert "<th>Severity</th>" in t
+    # the file uses the selection posted from the report
+    f = c.get(f"/r/{rid}/file/{kind}")
+    assert f.status_code == 200 and "attachment" in f.headers["Content-Disposition"]
+    assert "Customer_Ltd_FW1" in f.headers["Content-Disposition"]
+    assert needle in f.get_data(as_text=True)
+
+
+def test_view_selection_is_used_for_file(c):
+    rid = upload(c)
+    form = _form(c, rid)
+    form["sel"] = []
+    c.post(f"/r/{rid}/view/script", data=form)
+    s = c.get(f"/r/{rid}/file/script").get_data(as_text=True)
+    assert "# --- [" not in s  # nothing selected, so no change blocks
+
+
+def test_inline_preview_can_be_framed(c):
+    rid = upload(c)
+    r = c.get(f"/r/{rid}/file/report?inline=1")
+    assert r.status_code == 200 and r.headers["Content-Disposition"].startswith("inline")
+    assert "frame-ancestors 'self'" in r.headers["Content-Security-Policy"]
+    r = c.get(f"/r/{rid}/file/report")
+    assert "frame-ancestors 'none'" in r.headers["Content-Security-Policy"]
+
+
+@pytest.mark.skipif(not HAVE_PDF, reason="WeasyPrint is not installed (it is in the Docker image)")
+def test_pdf(c):
+    rid = upload(c)
+    c.post(f"/r/{rid}/view/pdf", data=_form(c, rid))
+    r = c.get(f"/r/{rid}/file/pdf")
+    assert r.status_code == 200 and r.mimetype == "application/pdf" and r.data[:5] == b"%PDF-"
+    assert ".pdf" in r.headers["Content-Disposition"]
+
+
+def test_unknown_output_404(c):
+    rid = upload(c)
+    assert c.post(f"/r/{rid}/view/nope", data={}).status_code == 404
+    assert c.get(f"/r/{rid}/file/nope").status_code == 404
 
 
 def test_status_and_notes_flow_into_report(c):
@@ -82,21 +146,19 @@ def test_status_and_notes_flow_into_report(c):
     html = c.get(f"/r/{rid}").text
     fp = re.findall(r'name="status_([0-9a-f]+)"', html)[0]
     form[f"status_{fp}"] = "accepted"
-    form[f"note_{fp}"] = "Kunden accepterer, kompenserende kontrol i EDR"
+    form[f"note_{fp}"] = "Customer accepts, compensating control in EDR"
     form["sel"] = form["sel"] + [fp]
     r = c.post(f"/r/{rid}/export/report", data=form)
     t = r.get_data(as_text=True)
-    assert "Accepteret risiko" in t and "kompenserende kontrol i EDR" in t
-    assert "<script" not in t  # rapporten er statisk
-    # accepterede fund kommer ikke med i scriptet
-    s = c.post(f"/r/{rid}/export/script", data=form).get_data(as_text=True)
+    assert "Accepted risk" in t and "compensating control in EDR" in t
+    assert "<script" not in t  # the report is static
     csvt = c.post(f"/r/{rid}/export/csv", data=form).get_data(as_text=True)
-    assert "Accepteret risiko" in csvt
+    assert "Accepted risk" in csvt
 
 
 def test_compare_upload(c):
     rid = upload(c, previous=(io.BytesIO(SAMPLE), "old.conf"))
-    assert "Siden sidste audit" in c.get(f"/r/{rid}").text
+    assert "Since the last audit" in c.get(f"/r/{rid}").text
 
 
 def test_api_upload(c):
@@ -110,51 +172,83 @@ def test_api_upload(c):
 def test_ai_endpoint(c, monkeypatch):
     rid = upload(c)
     r = c.post(f"/r/{rid}/ai")
-    assert r.status_code == 502 and "OpenRouter-nøgle" in r.json["error"]
+    assert r.status_code == 502 and "OpenRouter key" in r.json["error"]
 
     def fake(audit, key, model, fallback, strict=False):
-        return {"management_summary": "Ledelsen bør handle nu.", "architecture": "", "priorities": [],
-                "additional_findings": [{"title": "Mangler segmentering", "severity": "high", "detail": "d",
+        return {"management_summary": "Management should act now.", "architecture": "", "priorities": [],
+                "additional_findings": [{"title": "Missing segmentation", "severity": "high", "detail": "d",
                                          "recommendation": "r", "cli": "config firewall policy"}],
-                "nis2": [{"area": "j", "status": "mangler", "comment": "Ingen MFA"}], "quick_wins": [],
+                "nis2": [{"area": "j", "status": "missing", "comment": "No MFA"}], "quick_wins": [],
                 "model": "m"}
     monkeypatch.setattr(appmod.ai, "analyse", fake)
     monkeypatch.setattr(appmod, "settings", lambda: {"openrouter_key": "k", "model": "m", "fallback_model": ""})
     r = c.post(f"/r/{rid}/ai", data={"strict": "1"})
     assert r.status_code == 200
     t = c.get(f"/r/{rid}").text
-    assert "Ledelsen bør handle nu." in t and "Mangler segmentering" in t and "Ingen MFA" in t
+    assert "Management should act now." in t and "Missing segmentation" in t and "No MFA" in t
 
 
 def test_settings_requires_login_and_csrf(c, monkeypatch):
     monkeypatch.setattr(appmod.ai, "free_models", lambda: [{"id": "a:free", "name": "A", "context": 100000}])
-    r = c.get("/indstillinger")
-    assert "Admin-kode" in r.text
+    r = c.get("/settings")
+    assert "Admin password" in r.text
     tok = re.search(r'name="csrf" value="([^"]+)"', r.text).group(1)
-    assert c.post("/indstillinger", data={"action": "save", "openrouter_key": "x"}).status_code == 400
-    r = c.post("/indstillinger", data={"csrf": tok, "action": "login", "password": "forkert"})
-    assert "Forkert kode" in r.text
-    r = c.post("/indstillinger", data={"csrf": tok, "action": "login", "password": "hemmelig-test"})
+    assert c.post("/settings", data={"action": "save", "openrouter_key": "x"}).status_code == 400
+    r = c.post("/settings", data={"csrf": tok, "action": "login", "password": "wrong"})
+    assert "Wrong password" in r.text
+    r = c.post("/settings", data={"csrf": tok, "action": "login", "password": "secret-test"})
     tok = re.search(r'name="csrf" value="([^"]+)"', r.text).group(1)
-    assert "API-nøgle" in r.text
-    r = c.post("/indstillinger", data={"csrf": tok, "action": "save", "openrouter_key": "sk-or-test1234",
-                                       "model": "a:free", "fallback_model": ""})
-    assert "Gemt" in r.text and "…1234" in r.text and "sk-or-test1234" not in r.text
+    assert "API key" in r.text
+    r = c.post("/settings", data={"csrf": tok, "action": "save", "openrouter_key": "sk-or-test1234",
+                                  "model": "a:free", "fallback_model": ""})
+    assert "Saved" in r.text and "…1234" in r.text and "sk-or-test1234" not in r.text
     assert appmod.settings()["openrouter_key"] == "sk-or-test1234"
-    assert oct(os.stat(appmod.SETTINGS_FILE).st_mode)[-3:] == "600"
+    if sys.platform != "win32":
+        assert oct(os.stat(appmod.SETTINGS_FILE).st_mode)[-3:] == "600"
+
+
+def test_old_settings_url_redirects(c):
+    r = c.get("/indstillinger")
+    assert r.status_code == 301 and r.headers["Location"].endswith("/settings")
 
 
 def test_login_rate_limited(c):
-    tok = re.search(r'name="csrf" value="([^"]+)"', c.get("/indstillinger").text).group(1)
+    tok = re.search(r'name="csrf" value="([^"]+)"', c.get("/settings").text).group(1)
     for _ in range(5):
-        c.post("/indstillinger", data={"csrf": tok, "action": "login", "password": "x"})
-    r = c.post("/indstillinger", data={"csrf": tok, "action": "login", "password": "hemmelig-test"})
-    assert "For mange forsøg" in r.text
+        c.post("/settings", data={"csrf": tok, "action": "login", "password": "x"})
+    r = c.post("/settings", data={"csrf": tok, "action": "login", "password": "secret-test"})
+    assert "Too many attempts" in r.text
 
 
-def test_collector_download(c):
-    r = c.get("/collector")
-    assert r.status_code == 200 and "def main" in r.get_data(as_text=True)
+@pytest.mark.parametrize("os_,name,needle", [
+    ("windows", "fwaudit-collect.ps1", "Invoke-WebRequest"),
+    ("mac", "fwaudit-collect.command", "#!/bin/bash"),
+    ("python", "fwaudit-collect.py", "def main"),
+])
+def test_collector_download(c, os_, name, needle):
+    r = c.get(f"/collector/{os_}")
+    assert r.status_code == 200 and needle in r.get_data(as_text=True)
+    assert name in r.headers["Content-Disposition"]
+    assert c.get("/collector").status_code == 200
+    assert c.get("/collector/amiga").status_code == 404
+
+
+def test_collector_ps1_is_ascii():
+    # Windows PowerShell 5.1 reads scripts without a BOM as ANSI, so keep it plain ASCII
+    raw = open(os.path.join(HERE, "..", "collector", "fwaudit-collect.ps1"), "rb").read()
+    assert all(b < 128 for b in raw)
+
+
+def test_no_danish_left_in_ui(c):
+    rid = upload(c)
+    pages = [c.get("/").text, c.get(f"/r/{rid}").text, c.get("/settings").text,
+             c.post(f"/r/{rid}/view/plan", data=_form(c, rid)).text,
+             c.post(f"/r/{rid}/export/report", data=_form(c, rid)).get_data(as_text=True)]
+    for t in pages:
+        t = re.sub(r"<style>.*?</style>", "", t, flags=re.S)
+        t = re.sub(r'src="data:[^"]+"', "", t)
+        t = t.replace("Søborg", "")  # company address in the footer
+        assert not re.search(r"[æøåÆØÅ]", t), re.search(r".{40}[æøåÆØÅ].{40}", t)
 
 
 def test_expiry(c, monkeypatch):

@@ -1,4 +1,4 @@
-"""Overblik over konfigurationen: hvad er det for en enhed, og hvordan er den bygget op."""
+"""Overview of the configuration: what kind of device it is, and how it is built."""
 import ipaddress
 
 from checks import PROFILE_KEYS, dstaddr, enabled, is_accept, policies, svc, wan_interfaces
@@ -55,7 +55,7 @@ def build(root, header, info, ctxs):
         prof = {}
         for path, label in (("antivirus profile", "Antivirus"), ("ips sensor", "IPS"),
                             ("webfilter profile", "Webfilter"), ("application list", "Application control"),
-                            ("dnsfilter profile", "DNS-filter"), ("firewall ssl-ssl-profile", "SSL-inspektion")):
+                            ("dnsfilter profile", "DNS filter"), ("firewall ssl-ssl-profile", "SSL inspection")):
             prof[label] = len(c.cfg_edits(path))
         routes = c.cfg_edits("router static")
         ov["vdom"].append({
@@ -94,7 +94,7 @@ def build(root, header, info, ctxs):
 
 
 def policy_table(ctx, R=None, limit=400):
-    """Kompakt regeltabel (bruges til AI). Rækkefølgen er evalueringsrækkefølgen."""
+    """Compact policy table (used for AI). The order is the evaluation order."""
     rows = []
     for seq, p in enumerate(policies(ctx), 1):
         rows.append({

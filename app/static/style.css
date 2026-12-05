@@ -1,5 +1,5 @@
 :root {
-  /* NetNordic: navy 092844/17314C, orange FF6900, lys flade F7F9FA, grå tekst 677887 */
+  /* NetNordic: navy 092844/17314C, orange FF6900, light surface F7F9FA, grey text 677887 */
   --bg: #f7f9fa; --card: #fff; --ink: #17314c; --muted: #677887; --line: #dce3ea; --accent: #ff6900; --accent2: #092844;
   --crit: #7a0b16; --high: #c62828; --med: #d99a00; --low: #3a6ea5; --info: #677887; --ok: #2b8a3e;
 }
@@ -76,6 +76,10 @@ details.finding summary::-webkit-details-marker { display: none; }
 .aif { border-top: 1px solid var(--line); padding: 8px 0; }
 .summary { border-left: 5px solid var(--accent2); }
 .inline { display: inline; }
+.dl { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+.view pre.code { max-height: 75vh; overflow: auto; }
+.view .scroll { max-height: 75vh; overflow: auto; }
+.view iframe.preview { width: 100%; height: 80vh; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
 @media print {
   body { background: #fff; font-size: 12px; } .top nav, .toolbar, .ctl, .foot, #runai, #strict, label.check { display: none !important; }
   .card, details.finding { break-inside: avoid; border-color: #ccc; } main { max-width: none; padding: 0; }
@@ -83,7 +87,7 @@ details.finding summary::-webkit-details-marker { display: none; }
   .top .brand { color: #000; }
 }
 
-/* ---- NetNordic-rapport: forside, ledelsesoverblik, sidefod ---- */
+/* ---- NetNordic report: cover, management overview, page footer ---- */
 .eyebrow { color: var(--accent); font-size: 12px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; margin: 18px 0 6px; }
 .exec { display: grid; grid-template-columns: repeat(3, 1fr); background: var(--accent2); color: #fff; border-radius: 4px;
   border-bottom: 4px solid var(--accent); margin-bottom: 14px; }

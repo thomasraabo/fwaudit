@@ -1,30 +1,45 @@
 # Changelog
 
-Alle væsentlige ændringer i projektet. Formatet følger [Keep a Changelog](https://keepachangelog.com/da/1.1.0/),
-og versionerne følger [Semantic Versioning](https://semver.org).
+All notable changes to this project. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and versions follow [Semantic Versioning](https://semver.org).
 
-## [Ikke udgivet]
+## [Unreleased]
+
+## [1.2.0] - 2026-12-05
+
+### Added
+- Every output button (HTML report, PDF, change script, rollback, corrected config, change plan, CSV, JSON) now
+  shows the result on a page in the tool and downloads the file at the same time. Text outputs have a Copy button.
+- Real PDF report generated on the server (WeasyPrint) with the NetNordic cover page and page numbers.
+- Collector for Windows (`fwaudit-collect.ps1`, built-in PowerShell) and macOS (`fwaudit-collect.command`,
+  built-in bash and curl). Nothing to install. Both ask for the details when run without parameters.
+
+### Changed
+- The whole tool is now in English: user interface, findings, checklist, NIS2 areas, change script, change plan,
+  CSV/JSON, AI prompt and answers, collectors, documentation and code comments.
+- The settings page moved from `/indstillinger` to `/settings` (the old address redirects).
+- The installer clones the public repository over HTTPS, so no deploy key is needed.
 
 ## [1.1.0] - 2026-12-05
 
-### Tilføjet
-- NetNordic-branding: logo, farver (navy og orange) og Arial i hele toolet.
-- Rapporten har en forside i NetNordic-stil, et ledelsesoverblik i tre kolonner og en sidefod med sidetal, når den
-  printes til PDF.
+### Added
+- NetNordic branding: logo, colours (navy and orange) and Arial throughout the tool.
+- The report has a NetNordic-style cover page, a three-column management overview and a footer with page numbers
+  when printed to PDF.
 
 ## [1.0.0] - 2026-12-05
 
-### Tilføjet
-- Upload af FortiGate- og FortiManager-konfiguration (CLI), også multi-VDOM.
-- 48 kontroller i regelsæt, administration, logging, sikkerhedsprofiler, VPN, system og oprydning, med forklaring på
-  dansk, NIS2-område (artikel 21, stk. 2) og best practice.
-- Analyse af skyggede regler ud fra rigtige IP- og port-mængder.
-- Score, "Ret først", NIS2-oversigt og best practice-tjekliste (bestået og fejlet).
-- Ændringsscript, rollback, rettet fuld config og change plan. Rettelser markeret Sikker, Kræver vurdering eller Manuel.
-- Status og note pr. fund, kunde/konsulent/change-nr. på rapporten.
-- Sammenligning med en tidligere config.
-- Hitcounts fra FortiGates REST API: regler uden hits og forældede regler.
-- AI-anbefalinger via OpenRouter med anonymisering (normal og streng) og reservemodel.
-- Eksport: HTML-rapport (print til PDF), CSV og JSON.
-- Collector-script, der henter config og hitcounts direkte fra firewallen.
+### Added
+- Upload of FortiGate and FortiManager configuration (CLI), including multi-VDOM.
+- 48 checks across rule base, administration, logging, security profiles, VPN, system and housekeeping, each with an
+  explanation, NIS2 area (Article 21(2)) and best practice reference.
+- Shadowed policy analysis based on real IP and port sets.
+- Score, "Fix first", NIS2 overview and best practice checklist (passed and failed).
+- Change script, rollback, corrected full config and change plan. Fixes marked Safe, Needs review or Manual.
+- Status and note per finding, customer/consultant/change number on the report.
+- Comparison with a previous config.
+- Hit counts from the FortiGate REST API: policies without hits and stale policies.
+- AI recommendations via OpenRouter with anonymisation (normal and strict) and a fallback model.
+- Export: HTML report (print to PDF), CSV and JSON.
+- Collector script that fetches config and hit counts directly from the firewall.
 - 59 tests.

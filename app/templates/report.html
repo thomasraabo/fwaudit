@@ -1,167 +1,161 @@
 {% extends "base.html" %}
-{% block title %}Firewall-audit {{ meta.customer or '' }} {{ meta.device or '' }}{% endblock %}
+{% block title %}Firewall audit {{ meta.customer or '' }} {{ meta.device or '' }}{% endblock %}
 {% block bodyclass %}report{% if export %} export{% endif %}{% endblock %}
 {% set ov = a.overview %}
 {% set st = state.get('status', {}) %}
 {% set notes = state.get('notes', {}) %}
-{% set ST_DA = {'open': 'Åben', 'fix': 'Rettes', 'accepted': 'Accepteret risiko', 'na': 'Ikke relevant'} %}
 {% block main %}
 <form id="rf" method="post" data-rid="{{ rid }}">
 {% if not export %}
 <div class="toolbar">
-  <span class="exp">Udløber om {{ expires }} min.</span>
-  <button class="btn primary" formaction="{{ url_for('export', rid=rid, kind='report') }}">Rapport (HTML)</button>
-  <button class="btn" formaction="{{ url_for('export', rid=rid, kind='script') }}">Ændringsscript</button>
-  <button class="btn" formaction="{{ url_for('export', rid=rid, kind='rollback') }}">Rollback</button>
-  <button class="btn" formaction="{{ url_for('export', rid=rid, kind='config') }}">Rettet config</button>
-  <button class="btn" formaction="{{ url_for('export', rid=rid, kind='plan') }}">Change plan</button>
-  <button class="btn" formaction="{{ url_for('export', rid=rid, kind='csv') }}">CSV</button>
-  <button class="btn" formaction="{{ url_for('export', rid=rid, kind='json') }}">JSON</button>
-  <button class="btn" type="button" id="print">Print / PDF</button>
+  <span class="exp">Expires in {{ expires }} min. Each button shows the output here and downloads the file.</span>
+  {% for k, o in OUTPUTS.items() %}
+  <button class="btn{% if k == 'report' %} primary{% endif %}" formaction="{{ url_for('view', rid=rid, kind=k) }}">{{ o[0] }}</button>
+  {% endfor %}
 </div>
 {% endif %}
 
 <section class="cover">
   <img class="clogo" src="{{ BRAND.logo_white }}" alt="{{ BRAND.name }}">
   <div class="cbody">
-    <div class="eyebrow">Firewall-audit · {{ today_long }}</div>
-    <h1>Firewall-audit og<br><span>NIS2-vurdering</span></h1>
-    <p class="clead">Gennemgang af {{ meta.device or ov.model or 'FortiGate' }}{% if ov.model %} ({{ ov.model }}, FortiOS {{ ov.version }}){% endif %}
-      mod Fortinets best practice og NIS2 artikel 21{% if meta.customer %} for {{ meta.customer }}{% endif %}.</p>
+    <div class="eyebrow">Firewall audit · {{ today_long }}</div>
+    <h1>Firewall audit and<br><span>NIS2 assessment</span></h1>
+    <p class="clead">Review of {{ meta.device or ov.model or 'FortiGate' }}{% if ov.model %} ({{ ov.model }}, FortiOS {{ ov.version }}){% endif %}
+      against Fortinet best practice and NIS2 Article 21{% if meta.customer %} for {{ meta.customer }}{% endif %}.</p>
     <dl class="cmeta">
-      <dt>Udarbejdet for</dt><dd>{{ meta.customer or '-' }}</dd>
-      <dt>Udarbejdet af</dt><dd>{{ BRAND.company }}{% if meta.consultant %} · {{ meta.consultant }}{% endif %}</dd>
-      <dt>Enhed</dt><dd>{{ meta.device or '-' }}{% if ov.model %} · {{ ov.model }} · FortiOS {{ ov.version }}{% endif %}</dd>
-      <dt>Samlet vurdering</dt><dd>Karakter {{ a.grade }} · {{ a.score }}/100 · {{ counts.critical }} kritiske, {{ counts.high }} høje fund</dd>
-      <dt>Dokument</dt><dd>Firewall-audit{% if meta.change %} · {{ meta.change }}{% endif %}</dd>
+      <dt>Prepared for</dt><dd>{{ meta.customer or '-' }}</dd>
+      <dt>Prepared by</dt><dd>{{ BRAND.company }}{% if meta.consultant %} · {{ meta.consultant }}{% endif %}</dd>
+      <dt>Device</dt><dd>{{ meta.device or '-' }}{% if ov.model %} · {{ ov.model }} · FortiOS {{ ov.version }}{% endif %}</dd>
+      <dt>Overall rating</dt><dd>Grade {{ a.grade }} · {{ a.score }}/100 · {{ counts.critical }} critical, {{ counts.high }} high findings</dd>
+      <dt>Document</dt><dd>Firewall audit{% if meta.change %} · {{ meta.change }}{% endif %}</dd>
     </dl>
   </div>
   <div class="clegal">{{ BRAND.legal }} · {{ today_long }}</div>
 </section>
 <style>
-@page { @bottom-left { content: "{{ (BRAND.name ~ ' · ' ~ (meta.customer or 'Firewall-audit') ~ ' · Firewall-audit · ' ~ today_long)|replace('"', "'")|replace('\\', '') }}"; font: 8pt Arial, sans-serif; color: #677887; }
-        @bottom-right { content: "{{ BRAND.web }} · Side " counter(page) " / " counter(pages); font: 8pt Arial, sans-serif; color: #ff6900; } }
+@page { @bottom-left { content: "{{ (BRAND.name ~ ' · ' ~ (meta.customer or 'Firewall audit') ~ ' · Firewall audit · ' ~ today_long)|replace('"', "'")|replace('\\', '') }}"; font: 8pt Arial, sans-serif; color: #677887; }
+        @bottom-right { content: "{{ BRAND.web }} · Page " counter(page) " / " counter(pages); font: 8pt Arial, sans-serif; color: #ff6900; } }
 @page :first { @bottom-left { content: none; } @bottom-right { content: none; } }
 </style>
 
 <section class="head card">
   <div class="headinfo">
-    <h1>Firewall-audit</h1>
+    <h1>Firewall audit</h1>
     {% if export %}
     <dl class="meta">
-      <dt>Kunde</dt><dd>{{ meta.customer or '-' }}</dd>
-      <dt>Enhed</dt><dd>{{ meta.device or '-' }}</dd>
-      <dt>Konsulent</dt><dd>{{ meta.consultant or '-' }}</dd>
-      <dt>Dato</dt><dd>{{ today }}</dd>
+      <dt>Customer</dt><dd>{{ meta.customer or '-' }}</dd>
+      <dt>Device</dt><dd>{{ meta.device or '-' }}</dd>
+      <dt>Consultant</dt><dd>{{ meta.consultant or '-' }}</dd>
+      <dt>Date</dt><dd>{{ today }}</dd>
       {% if meta.change %}<dt>Change</dt><dd>{{ meta.change }}</dd>{% endif %}
     </dl>
     {% else %}
     <div class="grid4">
-      <label>Kunde<input name="customer" value="{{ meta.customer }}" maxlength="120"></label>
-      <label>Enhed<input name="device" value="{{ meta.device }}" maxlength="120"></label>
-      <label>Konsulent<input name="consultant" value="{{ meta.consultant }}" maxlength="120"></label>
-      <label>Change-nr.<input name="change" value="{{ meta.change }}" maxlength="120"></label>
+      <label>Customer<input name="customer" value="{{ meta.customer }}" maxlength="120"></label>
+      <label>Device<input name="device" value="{{ meta.device }}" maxlength="120"></label>
+      <label>Consultant<input name="consultant" value="{{ meta.consultant }}" maxlength="120"></label>
+      <label>Change no.<input name="change" value="{{ meta.change }}" maxlength="120"></label>
     </div>
     {% endif %}
-    <p class="sub">{{ ov.model or 'Ukendt model' }} · FortiOS {{ ov.version or '?' }}{% if ov.build %} build {{ ov.build }}{% endif %}
-      · {{ 'VDOMs: ' ~ ov.vdoms|join(', ') if ov.vdoms else 'Uden VDOMs' }} · HA: {{ ov.ha }}
-      · Fil: {{ a.filename }}</p>
+    <p class="sub">{{ ov.model or 'Unknown model' }} · FortiOS {{ ov.version or '?' }}{% if ov.build %} build {{ ov.build }}{% endif %}
+      · {{ 'VDOMs: ' ~ ov.vdoms|join(', ') if ov.vdoms else 'No VDOMs' }} · HA: {{ ov.ha }}
+      · File: {{ a.filename }}</p>
   </div>
   <div class="score grade-{{ a.grade }}">
     <div class="g">{{ a.grade }}</div><div class="n">{{ a.score }}/100</div>
   </div>
 </section>
 
-<div class="eyebrow dark">Ledelsesoverblik</div>
+<div class="eyebrow dark">Management overview</div>
 <section class="exec">
-  <div><h4>Samlet vurdering</h4><p>Karakter {{ a.grade }} ({{ a.score }}/100). {{ counts.critical }} kritiske, {{ counts.high }} høje og
-    {{ counts.medium }} middel fund på tværs af {{ a.results|selectattr('status', 'equalto', 'fail')|list|length }} af
-    {{ a.results|rejectattr('status', 'equalto', 'skip')|list|length }} kontroller.</p></div>
-  <div><h4>Vigtigste risici</h4><ul>{% for f in top[:3] %}<li>{{ f.title }}</li>{% else %}<li>Ingen væsentlige fund.</li>{% endfor %}</ul></div>
-  <div><h4>Afgrænsning</h4><p>Vurderingen bygger alene på konfigurationen{% if a.hits %} og hitcounts{% endif %}. Trafik, processer,
-    fysisk sikkerhed og organisatoriske NIS2-krav er ikke vurderet.</p></div>
+  <div><h4>Overall rating</h4><p>Grade {{ a.grade }} ({{ a.score }}/100). {{ counts.critical }} critical, {{ counts.high }} high and
+    {{ counts.medium }} medium findings across {{ a.results|selectattr('status', 'equalto', 'fail')|list|length }} of
+    {{ a.results|rejectattr('status', 'equalto', 'skip')|list|length }} checks.</p></div>
+  <div><h4>Top risks</h4><ul>{% for f in top[:3] %}<li>{{ f.title }}</li>{% else %}<li>No significant findings.</li>{% endfor %}</ul></div>
+  <div><h4>Scope</h4><p>The assessment is based on the configuration only{% if a.hits %} and hit counts{% endif %}. Traffic, processes,
+    physical security and organisational NIS2 requirements have not been assessed.</p></div>
 </section>
 
 <section class="counts">
-  {% for s in SEVERITIES %}<div class="cnt sev-{{ s }}"><b>{{ counts[s] }}</b><span>{{ SEV_DA[s] }}</span></div>{% endfor %}
+  {% for s in SEVERITIES %}<div class="cnt sev-{{ s }}"><b>{{ counts[s] }}</b><span>{{ SEV_LABEL[s] }}</span></div>{% endfor %}
 </section>
 
 {% if cmp %}
 <section class="card">
-  <h2>Siden sidste audit</h2>
+  <h2>Since the last audit</h2>
   <p>Score: {{ cmp.prev_score }} ({{ cmp.prev_grade }}) → <b>{{ a.score }} ({{ a.grade }})</b>.
     FortiOS {{ cmp.prev_version or '?' }} → {{ ov.version or '?' }}.</p>
   <div class="grid2">
-    <div><h3 class="ok">Rettet ({{ cmp.fixed|length }})</h3><ul class="small">{% for c, t in cmp.fixed %}<li>[{{ c }}] {{ t }}</li>{% else %}<li>Intet</li>{% endfor %}</ul></div>
-    <div><h3 class="bad">Nyt ({{ cmp.new|length }})</h3><ul class="small">{% for c, t in cmp.new %}<li>[{{ c }}] {{ t }}</li>{% else %}<li>Intet</li>{% endfor %}</ul></div>
+    <div><h3 class="ok">Fixed ({{ cmp.fixed|length }})</h3><ul class="small">{% for c, t in cmp.fixed %}<li>[{{ c }}] {{ t }}</li>{% else %}<li>None</li>{% endfor %}</ul></div>
+    <div><h3 class="bad">New ({{ cmp.new|length }})</h3><ul class="small">{% for c, t in cmp.new %}<li>[{{ c }}] {{ t }}</li>{% else %}<li>None</li>{% endfor %}</ul></div>
   </div>
 </section>
 {% endif %}
 
 {% if ai_result and ai_result.management_summary %}
 <section class="card summary">
-  <h2>Ledelsesresumé</h2>
+  <h2>Management summary</h2>
   <p>{{ ai_result.management_summary }}</p>
-  <p class="hint">AI-genereret ({{ ai_result.model }}) ud fra et anonymiseret overblik. Gennemgået af konsulent: ☐</p>
+  <p class="hint">AI-generated ({{ ai_result.model }}) from an anonymised overview. Reviewed by consultant: ☐</p>
 </section>
 {% endif %}
 
 <section class="card">
-  <h2>Ret først</h2>
+  <h2>Fix first</h2>
   <ol class="first">
   {% for f in top %}
-    <li><span class="badge sev-{{ f.severity }}">{{ SEV_DA[f.severity] }}</span> <a href="#f-{{ f.fp }}">{{ f.title }}</a>
+    <li><span class="badge sev-{{ f.severity }}">{{ SEV_LABEL[f.severity] }}</span> <a href="#f-{{ f.fp }}">{{ f.title }}</a>
       <div class="small">{{ f.fix }}</div></li>
-  {% else %}<li>Ingen fund med middel eller højere alvor.</li>{% endfor %}
+  {% else %}<li>No findings of medium or higher severity.</li>{% endfor %}
   </ol>
 </section>
 
 <section class="card">
-  <h2>NIS2 artikel 21</h2>
+  <h2>NIS2 Article 21</h2>
   <table class="tbl">
-    <thead><tr><th></th><th>Område</th><th>Fund</th><th>Værste</th>{% if ai_result and ai_result.nis2 %}<th>AI-vurdering</th>{% endif %}</tr></thead>
+    <thead><tr><th></th><th>Area</th><th>Findings</th><th>Worst</th>{% if ai_result and ai_result.nis2 %}<th>AI assessment</th>{% endif %}</tr></thead>
     <tbody>
     {% set ai_n = {} %}{% if ai_result %}{% for n in ai_result.nis2 %}{% set _ = ai_n.update({n.area: n}) %}{% endfor %}{% endif %}
     {% for k, v in a.nis2.items() %}
       <tr><td>{{ k }})</td><td>{{ v.label }}</td><td>{{ v.count }}</td>
-        <td>{% if v.worst %}<span class="badge sev-{{ v.worst }}">{{ SEV_DA[v.worst] }}</span>{% else %}<span class="muted">-</span>{% endif %}</td>
+        <td>{% if v.worst %}<span class="badge sev-{{ v.worst }}">{{ SEV_LABEL[v.worst] }}</span>{% else %}<span class="muted">-</span>{% endif %}</td>
         {% if ai_result and ai_result.nis2 %}<td class="small">{% if ai_n.get(k) %}<b>{{ ai_n[k].status|replace('_', ' ') }}</b> {{ ai_n[k].comment }}{% endif %}</td>{% endif %}</tr>
     {% endfor %}
     </tbody>
   </table>
-  <p class="hint">En firewall-config kan kun vise en del af NIS2. Områder som personalesikkerhed, leverandørstyring og
-    beredskab skal vurderes i organisationen.</p>
+  <p class="hint">A firewall configuration can only show part of NIS2. Areas such as human resources security, supplier
+    management and incident preparedness must be assessed within the organisation.</p>
 </section>
 
 <section class="card ai" id="ai">
-  <h2>AI-anbefalinger</h2>
+  <h2>AI recommendations</h2>
   {% if ai_result %}
-    {% if ai_result.architecture %}<h3>Arkitektur</h3><p>{{ ai_result.architecture }}</p>{% endif %}
-    {% if ai_result.priorities %}<h3>Prioriteret handlingsplan</h3><ol>
-      {% for p in ai_result.priorities %}<li><b>{{ p.title }}</b>{% if p.effort %} <span class="muted">(indsats: {{ p.effort }})</span>{% endif %}
-        <div>{{ p.why }}</div><div class="small"><i>Sådan:</i> {{ p.how }}</div>
+    {% if ai_result.architecture %}<h3>Architecture</h3><p>{{ ai_result.architecture }}</p>{% endif %}
+    {% if ai_result.priorities %}<h3>Prioritised action plan</h3><ol>
+      {% for p in ai_result.priorities %}<li><b>{{ p.title }}</b>{% if p.effort %} <span class="muted">(effort: {{ p.effort }})</span>{% endif %}
+        <div>{{ p.why }}</div><div class="small"><i>How:</i> {{ p.how }}</div>
         {% if p.related or p.nis2 %}<div class="small muted">{{ p.related|join(', ') }}{% if p.nis2 %} · NIS2 {{ p.nis2|join(', ') }}{% endif %}</div>{% endif %}</li>{% endfor %}</ol>{% endif %}
-    {% if ai_result.additional_findings %}<h3>Yderligere fund fra AI</h3>
-      {% for x in ai_result.additional_findings %}<div class="aif"><span class="badge sev-{{ x.severity }}">{{ SEV_DA[x.severity] }}</span> <b>{{ x.title }}</b>
-        <p>{{ x.detail }}</p><p class="small"><i>Anbefaling:</i> {{ x.recommendation }}</p>
-        {% if x.cli %}<pre class="code">{{ x.cli }}</pre><p class="hint">AI-forslag. Verificér syntaks og navne før brug.</p>{% endif %}</div>{% endfor %}{% endif %}
+    {% if ai_result.additional_findings %}<h3>Additional findings from AI</h3>
+      {% for x in ai_result.additional_findings %}<div class="aif"><span class="badge sev-{{ x.severity }}">{{ SEV_LABEL[x.severity] }}</span> <b>{{ x.title }}</b>
+        <p>{{ x.detail }}</p><p class="small"><i>Recommendation:</i> {{ x.recommendation }}</p>
+        {% if x.cli %}<pre class="code">{{ x.cli }}</pre><p class="hint">AI suggestion. Verify syntax and names before use.</p>{% endif %}</div>{% endfor %}{% endif %}
     {% if ai_result.quick_wins %}<h3>Quick wins</h3><ul>{% for q in ai_result.quick_wins %}<li>{{ q }}</li>{% endfor %}</ul>{% endif %}
-    <p class="hint">Model: {{ ai_result.model }}. AI kan tage fejl. Konsulenten står inde for rapporten.</p>
+    <p class="hint">Model: {{ ai_result.model }}. AI can be wrong. The consultant is responsible for the report.</p>
   {% elif not export %}
-    <p>AI'en gennemgår hele regelsættet og arkitekturen og finder forbedringer, regelmotoren ikke fanger. Den får kun et
-      anonymiseret overblik: ingen hemmeligheder, offentlige IP'er udskiftet, kommentarer og hostnavne fjernet.</p>
-    <label class="check"><input type="checkbox" id="strict" value="1"> Streng anonymisering (erstat også navne på objekter, regler og interfaces)</label>
-    <button class="btn primary" type="button" id="runai">Kør AI-analyse</button>
+    <p>The AI reviews the whole rule base and architecture and finds improvements the rule engine does not catch. It only
+      receives an anonymised overview: no secrets, public IPs replaced, comments and hostnames removed.</p>
+    <label class="check"><input type="checkbox" id="strict" value="1"> Strict anonymisation (also replace names of objects, policies and interfaces)</label>
+    <button class="btn primary" type="button" id="runai">Run AI analysis</button>
     <span id="aistatus" class="muted"></span>
-  {% else %}<p class="muted">AI-analyse er ikke kørt.</p>{% endif %}
+  {% else %}<p class="muted">The AI analysis has not been run.</p>{% endif %}
 </section>
 
 <section class="card">
-  <h2>Overblik over konfigurationen</h2>
+  <h2>Configuration overview</h2>
   <div class="grid2">
     <div>
       <h3>Interfaces</h3>
-      <table class="tbl small"><thead><tr><th>Navn</th><th>Rolle</th><th>IP</th><th>Admin-adgang</th></tr></thead><tbody>
+      <table class="tbl small"><thead><tr><th>Name</th><th>Role</th><th>IP</th><th>Admin access</th></tr></thead><tbody>
       {% for i in ov.interfaces[:60] %}<tr><td>{{ i.name }}{% if i.vlanid %} <span class="muted">vlan {{ i.vlanid }}</span>{% endif %}</td>
         <td>{% if i.wan %}<b>WAN</b>{% else %}{{ i.role }}{% endif %}</td><td>{{ i.ip }}</td>
         <td>{{ i.allowaccess|join(' ') }}</td></tr>{% endfor %}
@@ -169,52 +163,52 @@
     </div>
     <div>
       {% for v in ov.vdom %}
-      <h3>{{ 'VDOM ' ~ v.name if ov.vdoms else 'Regelsæt' }}</h3>
+      <h3>{{ 'VDOM ' ~ v.name if ov.vdoms else 'Rule base' }}</h3>
       <ul class="small stats">
-        <li>{{ v.policies }} regler ({{ v.enabled }} aktive: {{ v.accept }} accept, {{ v.deny }} deny)</li>
-        <li>{{ v.with_profiles }} af {{ v.accept }} accept-regler har sikkerhedsprofiler, {{ v.deep_inspection }} med deep inspection</li>
-        <li>{{ v.log_all }} regler logger alle sessioner</li>
-        <li>{{ v.addresses }} adresser, {{ v.addrgrps }} grupper, {{ v.services }} services, {{ v.vips }} VIP'er</li>
-        <li>{{ v.ipsec|length }} IPsec-tunneler{% if v.sslvpn %}, SSL VPN aktiv{% endif %}{% if v.sdwan %}, SD-WAN{% endif %}</li>
-        <li>{{ v.local_users }} lokale brugere, {{ v.local_in }} local-in policies, {{ v.static_routes }} statiske ruter</li>
+        <li>{{ v.policies }} policies ({{ v.enabled }} active: {{ v.accept }} accept, {{ v.deny }} deny)</li>
+        <li>{{ v.with_profiles }} of {{ v.accept }} accept policies have security profiles, {{ v.deep_inspection }} with deep inspection</li>
+        <li>{{ v.log_all }} policies log all sessions</li>
+        <li>{{ v.addresses }} addresses, {{ v.addrgrps }} groups, {{ v.services }} services, {{ v.vips }} VIPs</li>
+        <li>{{ v.ipsec|length }} IPsec tunnels{% if v.sslvpn %}, SSL VPN active{% endif %}{% if v.sdwan %}, SD-WAN{% endif %}</li>
+        <li>{{ v.local_users }} local users, {{ v.local_in }} local-in policies, {{ v.static_routes }} static routes</li>
       </ul>
-      {% if v.pairs %}<table class="tbl small"><thead><tr><th>Fra</th><th>Til</th><th>Regler</th></tr></thead><tbody>
+      {% if v.pairs %}<table class="tbl small"><thead><tr><th>From</th><th>To</th><th>Policies</th></tr></thead><tbody>
         {% for s, d, n in v.pairs[:10] %}<tr><td>{{ s }}</td><td>{{ d }}</td><td>{{ n }}</td></tr>{% endfor %}</tbody></table>{% endif %}
       {% endfor %}
-      <h3>Logning</h3><p class="small">{{ ov.logging|join(', ') if ov.logging else 'Kun lokalt' }} · {{ ov.admins }} administratorer</p>
+      <h3>Logging</h3><p class="small">{{ ov.logging|join(', ') if ov.logging else 'Local only' }} · {{ ov.admins }} administrators</p>
     </div>
   </div>
 </section>
 
 <section>
-  <h2>Fund</h2>
-  {% if not export %}<p class="hint">Markér hvilke rettelser der skal med i script og config, og sæt status og note pr. fund.
-    "Accepteret risiko" og "Ikke relevant" kommer med i rapporten med begrundelse, men ikke i ændringerne.</p>{% endif %}
+  <h2>Findings</h2>
+  {% if not export %}<p class="hint">Select which fixes go into the script and config, and set a status and note per finding.
+    "Accepted risk" and "Not applicable" are included in the report with the justification, but not in the changes.</p>{% endif %}
   {% for cat, fs in cats %}
   <h3 class="cat">{{ cat }}</h3>
   {% for f in fs %}
   {% set fst = st.get(f.fp, 'open') %}
   <details class="finding sev-{{ f.severity }}" id="f-{{ f.fp }}" {% if export or f.severity in ('critical','high') %}open{% endif %}>
-    <summary><span class="badge sev-{{ f.severity }}">{{ SEV_DA[f.severity] }}</span>
+    <summary><span class="badge sev-{{ f.severity }}">{{ SEV_LABEL[f.severity] }}</span>
       <span class="ft">{{ f.title }}</span>
       <span class="fid">{{ f.check }}{% if f.vdom %} · {{ f.vdom }}{% endif %}</span>
-      {% if export and fst != 'open' %}<span class="status st-{{ fst }}">{{ ST_DA[fst] }}</span>{% endif %}</summary>
+      {% if export and fst != 'open' %}<span class="status st-{{ fst }}">{{ STATUS_LABEL[fst] }}</span>{% endif %}</summary>
     <div class="fbody">
-      <p><b>Hvad:</b> {{ f.what }}</p>
-      <p><b>Betydning:</b> {{ f.why }}</p>
-      <p><b>Anbefaling:</b> {{ f.fix }}</p>
+      <p><b>What:</b> {{ f.what }}</p>
+      <p><b>Why it matters:</b> {{ f.why }}</p>
+      <p><b>Recommendation:</b> {{ f.fix }}</p>
       <p class="small muted">NIS2: {% for n in f.nis2 %}{{ n }}) {{ AREAS[n] }}{% if not loop.last %}; {% endif %}{% endfor %}
         {% if f.cis %} · Best practice: {{ f.cis }}{% endif %}</p>
-      {% if f.objects %}<div class="objs">{% for o in f.objects[:60] %}<code>{{ o }}</code>{% endfor %}{% if f.objects|length > 60 %} <span class="muted">+{{ f.objects|length - 60 }} flere</span>{% endif %}</div>{% endif %}
-      {% if f.cli %}<div class="cli"><div class="clihead">Rettelse · {{ MODE_DA[f.fix_mode] }}</div><pre class="code">{{ f.cli }}</pre></div>{% endif %}
+      {% if f.objects %}<div class="objs">{% for o in f.objects[:60] %}<code>{{ o }}</code>{% endfor %}{% if f.objects|length > 60 %} <span class="muted">+{{ f.objects|length - 60 }} more</span>{% endif %}</div>{% endif %}
+      {% if f.cli %}<div class="cli"><div class="clihead">Fix · {{ MODE_LABEL[f.fix_mode] }}</div><pre class="code">{{ f.cli }}</pre></div>{% endif %}
       {% if export %}
-        {% if notes.get(f.fp) %}<p class="note"><b>Konsulentens note:</b> {{ notes[f.fp] }}</p>{% endif %}
+        {% if notes.get(f.fp) %}<p class="note"><b>Consultant's note:</b> {{ notes[f.fp] }}</p>{% endif %}
       {% else %}
       <div class="ctl">
         <label class="check"><input type="checkbox" name="sel" value="{{ f.fp }}" {% if (state.sel is defined and f.fp in state.sel) or (state.sel is not defined and f.fix_mode == 'auto') %}checked{% endif %}>
-          Medtag i ændringer{% if f.fix_mode == 'manual' %} (som vejledning){% endif %}</label>
-        <label>Status <select name="status_{{ f.fp }}">{% for k, v in ST_DA.items() %}<option value="{{ k }}" {% if k == fst %}selected{% endif %}>{{ v }}</option>{% endfor %}</select></label>
-        <textarea name="note_{{ f.fp }}" rows="1" maxlength="2000" placeholder="Note / begrundelse (kommer med i rapporten)">{{ notes.get(f.fp, '') }}</textarea>
+          Include in changes{% if f.fix_mode == 'manual' %} (as guidance){% endif %}</label>
+        <label>Status <select name="status_{{ f.fp }}">{% for k, v in STATUS_LABEL.items() %}<option value="{{ k }}" {% if k == fst %}selected{% endif %}>{{ v }}</option>{% endfor %}</select></label>
+        <textarea name="note_{{ f.fp }}" rows="1" maxlength="2000" placeholder="Note / justification (included in the report)">{{ notes.get(f.fp, '') }}</textarea>
       </div>
       {% endif %}
     </div>
@@ -224,22 +218,22 @@
 </section>
 
 <section class="card">
-  <h2>Best practice-tjekliste</h2>
-  <p class="hint">Kontroller baseret på Fortinets hardening-anbefalinger og CIS FortiGate Benchmark.</p>
+  <h2>Best practice checklist</h2>
+  <p class="hint">Checks based on Fortinet's hardening recommendations and the CIS FortiGate Benchmark.</p>
   <table class="tbl small checklist"><tbody>
   {% for r in a.results %}
     <tr class="r-{{ r.status }}"><td>{{ {'pass': '✔', 'fail': '✖', 'info': 'ⓘ', 'skip': '–'}[r.status] }}</td><td>{{ r.id }}</td><td>{{ r.title }}</td>
-      <td class="muted">{{ r.category }}</td><td>{% if r.worst %}<span class="badge sev-{{ r.worst }}">{{ SEV_DA[r.worst] }}</span>{% elif r.status == 'skip' %}ikke testet{% endif %}</td></tr>
+      <td class="muted">{{ r.category }}</td><td>{% if r.worst %}<span class="badge sev-{{ r.worst }}">{{ SEV_LABEL[r.worst] }}</span>{% elif r.status == 'skip' %}not tested{% endif %}</td></tr>
   {% endfor %}
   </tbody></table>
 </section>
 
 <section class="card small">
-  <h2>Om rapporten</h2>
-  <p>Rapporten bygger alene på den uploadede konfiguration{% if a.hits %} og hitcounts fra enheden{% endif %}.
-    Den siger ikke noget om trafik, firmware-sårbarheder ud over versionsnummeret, fysisk sikkerhed eller processer.
-    Score er en indikator: hver kontrol giver point efter sit værste fund (kritisk 15, høj 7, middel 3, lav 1), og scoren falder aftagende med summen (100 · e<sup>-sum/120</sup>).
-    Ændringer skal gennemgås og testes før de lægges i produktion.</p>
+  <h2>About this report</h2>
+  <p>The report is based solely on the uploaded configuration{% if a.hits %} and hit counts from the device{% endif %}.
+    It says nothing about traffic, firmware vulnerabilities beyond the version number, physical security or processes.
+    The score is an indicator: each check scores points by its worst finding (critical 15, high 7, medium 3, low 1), and the score decays with the sum (100 · e<sup>-sum/120</sup>).
+    Changes must be reviewed and tested before they are applied in production.</p>
 </section>
 </form>
 {% endblock %}

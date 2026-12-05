@@ -1,4 +1,4 @@
-# Kopieres til /srv/caddy/sites/fwaudit.caddy på serveren
+# Copied to /srv/caddy/sites/fwaudit.caddy on the server
 fwaudit.kloevevej46.dk {
 	encode zstd gzip
 	header {

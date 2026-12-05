@@ -1,5 +1,5 @@
 (function () {
-  // Upload: vis filnavn og træk-og-slip
+  // Upload: show the file name and support drag and drop
   var drop = document.getElementById('drop'), inp = document.getElementById('config'), fname = document.getElementById('fname');
   if (drop && inp) {
     inp.addEventListener('change', function () { if (inp.files[0]) fname.textContent = inp.files[0].name; });
@@ -10,11 +10,24 @@
     });
   }
 
+  // Output page: start the download automatically and offer copy to clipboard
+  var dl = document.getElementById('dl');
+  if (dl && dl.dataset.auto === '1') {
+    setTimeout(function () { dl.click(); }, 300);
+  }
+  var copy = document.getElementById('copy'), content = document.getElementById('content');
+  if (copy && content) copy.addEventListener('click', function () {
+    navigator.clipboard.writeText(content.textContent).then(function () {
+      copy.textContent = 'Copied';
+      setTimeout(function () { copy.textContent = 'Copy'; }, 1500);
+    }, function () { copy.textContent = 'Copy failed'; });
+  });
+
   var form = document.getElementById('rf');
   if (!form) return;
   var rid = form.dataset.rid, key = 'fwaudit:' + rid;
 
-  // Husk valg, status og noter i browseren, så de overlever en genindlæsning
+  // Remember selections, status and notes in the browser so they survive a reload
   function save() {
     var d = {};
     Array.prototype.forEach.call(form.elements, function (el) {
@@ -34,19 +47,14 @@
   } catch (e) {}
   form.addEventListener('change', save);
   form.addEventListener('input', save);
-
-  var pr = document.getElementById('print');
-  if (pr) pr.addEventListener('click', function () {
-    document.querySelectorAll('details.finding').forEach(function (d) { d.open = true; });
-    window.print();
-  });
+  form.addEventListener('submit', save);
 
   var btn = document.getElementById('runai'), status = document.getElementById('aistatus');
   if (btn) btn.addEventListener('click', function () {
     btn.disabled = true;
     var t0 = Date.now();
     var timer = setInterval(function () {
-      status.textContent = 'Analyserer… ' + Math.round((Date.now() - t0) / 1000) + ' sek. (gratis modeller kan tage 1-3 minutter)';
+      status.textContent = 'Analysing… ' + Math.round((Date.now() - t0) / 1000) + ' s (free models can take 1-3 minutes)';
     }, 1000);
     var body = new FormData();
     body.append('strict', document.getElementById('strict').checked ? '1' : '0');
@@ -54,11 +62,11 @@
       .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
       .then(function (res) {
         clearInterval(timer);
-        if (!res.ok) { status.textContent = res.j.error || 'Fejl'; btn.disabled = false; return; }
+        if (!res.ok) { status.textContent = res.j.error || 'Error'; btn.disabled = false; return; }
         save();
         location.hash = 'ai';
         location.reload();
       })
-      .catch(function () { clearInterval(timer); status.textContent = 'Netværksfejl. Prøv igen.'; btn.disabled = false; });
+      .catch(function () { clearInterval(timer); status.textContent = 'Network error. Try again.'; btn.disabled = false; });
   });
 })();

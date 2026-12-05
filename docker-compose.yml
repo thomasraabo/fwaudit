@@ -7,15 +7,15 @@ services:
       target: runtime
     restart: unless-stopped
     environment:
-      # Kode til siden Indstillinger (OpenRouter-nøgle og model). Sæt en lang tilfældig streng i .env
+      # Password for the Settings page (OpenRouter key and model). Set a long random string in .env
       FWAUDIT_ADMIN_PASSWORD: ${FWAUDIT_ADMIN_PASSWORD:-}
       SECRET_KEY: ${SECRET_KEY:-}
-      # Valgfri: nøglen kan også indsættes under Indstillinger
+      # Optional: the key can also be added under Settings
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
-      # Hvor længe en audit ligger i hukommelsen (sekunder)
+      # How long an audit is kept in memory (seconds)
       STORE_TTL: ${STORE_TTL:-3600}
     volumes:
-      - settings:/data          # kun settings.json, aldrig konfigurationer
+      - settings:/data          # settings.json only, never configurations
     read_only: true
     tmpfs:
       - /tmp
@@ -24,7 +24,7 @@ services:
     ports:
       - "8081:8000"
 
-  # ---- Kun til tests: docker compose --profile test run --rm --build test ----
+  # ---- Tests only: docker compose --profile test run --rm --build test ----
   test:
     build:
       context: ./app

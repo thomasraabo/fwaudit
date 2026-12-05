@@ -1,17 +1,18 @@
 #!/usr/bin/env python3
-"""fwaudit collector: henter config og hitcounts fra en FortiGate via REST API og sender dem til fwaudit.
+"""fwaudit collector: fetches config and hit counts from a FortiGate via the REST API and sends them to fwaudit.
 
-Køres på konsulentens egen maskine, mens den er på kundens net/VPN. API-token forlader aldrig maskinen:
-kun config (med krypterede hemmeligheder som på enheden) og hitcounts sendes videre.
+Run it on the consultant's own laptop while on the customer's network/VPN. The API token never leaves the
+laptop: only the config (with secrets encrypted as on the device) and the hit counts are sent on.
 
-Brug:
-  python3 fwaudit-collect.py --host 10.0.0.1 --customer "Kunde A/S"
-  python3 fwaudit-collect.py --host 10.0.0.1 --save-only          # gem filer lokalt, upload selv
-  python3 fwaudit-collect.py --host fgt.kunde.local:8443 --insecure  # selvsigneret certifikat
+Usage:
+  python3 fwaudit-collect.py --host 10.0.0.1 --customer "Customer Ltd"
+  python3 fwaudit-collect.py --host 10.0.0.1 --save-only          # save files locally, upload yourself
+  python3 fwaudit-collect.py --host fgt.customer.local:8443 --insecure  # self-signed certificate
 
-Token: læses fra miljøvariablen FGT_TOKEN eller spørges der om (vises ikke på skærmen).
-Opret en REST API-admin med en read-only profil (se README) og trusted host = din IP.
-Kun Python 3.8+ standardbibliotek, ingen installation.
+Token: read from the environment variable FGT_TOKEN or prompted for (not shown on screen).
+Create a REST API admin with a read-only profile (see README) and trusted host = your IP.
+Python 3.8+ standard library only, nothing to install. Windows and macOS users can use the
+PowerShell (.ps1) or shell (.command) collector instead, which need no Python at all.
 """
 import argparse
 import datetime
@@ -36,21 +37,21 @@ def fgt_get(host, path, token, ctx, timeout=60):
             return r.read()
     except urllib.error.HTTPError as e:
         if e.code == 401:
-            sys.exit("FortiGate afviste token (401). Tjek token og trusted host på API-admin.")
+            sys.exit("The FortiGate rejected the token (401). Check the token and the trusted host on the API admin.")
         if e.code == 403:
-            sys.exit(f"FortiGate nægtede adgang (403) til {path}. API-profilen mangler læseret.")
+            sys.exit(f"The FortiGate denied access (403) to {path}. The API profile is missing read permission.")
         if e.code == 405:
             raise
-        sys.exit(f"FortiGate svarede {e.code} på {path}.")
+        sys.exit(f"The FortiGate answered {e.code} on {path}.")
     except urllib.error.URLError as e:
         if isinstance(getattr(e, "reason", None), ssl.SSLCertVerificationError):
-            sys.exit("Certifikatet kunne ikke verificeres. Brug --insecure for selvsigneret certifikat, "
-                     "eller --cafile.")
-        sys.exit(f"Kunne ikke forbinde til {host}: {e.reason}")
+            sys.exit("The certificate could not be verified. Use --insecure for a self-signed certificate, "
+                     "or --cafile.")
+        sys.exit(f"Could not connect to {host}: {e.reason}")
 
 
 def backup(host, token, ctx):
-    # FortiOS 7.6+ bruger POST med JSON; ældre bruger GET med query-parametre
+    # FortiOS 7.6+ uses POST with JSON; older versions use GET with query parameters
     try:
         return fgt_get(host, "/api/v2/monitor/system/config/backup?scope=global", token, ctx)
     except urllib.error.HTTPError:
@@ -78,14 +79,14 @@ def upload(server, files, fields):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Hent FortiGate-config og hitcounts til fwaudit.")
-    ap.add_argument("--host", required=True, help="FortiGate IP/navn, evt. med :port")
-    ap.add_argument("--customer", default="", help="Kundenavn til rapporten")
-    ap.add_argument("--consultant", default=os.environ.get("USER", ""), help="Dit navn til rapporten")
-    ap.add_argument("--server", default=DEFAULT_SERVER, help="fwaudit-adresse")
-    ap.add_argument("--save-only", action="store_true", help="Gem filer lokalt i stedet for upload")
-    ap.add_argument("--insecure", action="store_true", help="Acceptér selvsigneret certifikat på FortiGate")
-    ap.add_argument("--cafile", help="CA-fil til FortiGate-certifikatet")
+    ap = argparse.ArgumentParser(description="Fetch FortiGate config and hit counts for fwaudit.")
+    ap.add_argument("--host", required=True, help="FortiGate IP/name, optionally with :port")
+    ap.add_argument("--customer", default="", help="Customer name for the report")
+    ap.add_argument("--consultant", default=os.environ.get("USER", ""), help="Your name for the report")
+    ap.add_argument("--server", default=DEFAULT_SERVER, help="fwaudit address")
+    ap.add_argument("--save-only", action="store_true", help="Save files locally instead of uploading")
+    ap.add_argument("--insecure", action="store_true", help="Accept a self-signed certificate on the FortiGate")
+    ap.add_argument("--cafile", help="CA file for the FortiGate certificate")
     a = ap.parse_args()
 
     token = os.environ.get("FGT_TOKEN") or getpass.getpass("FortiGate API-token: ")
@@ -94,15 +95,15 @@ def main():
         ctx.check_hostname = False
         ctx.verify_mode = ssl.CERT_NONE
 
-    print(f"Henter config fra {a.host} ...")
+    print(f"Fetching config from {a.host} ...")
     conf = backup(a.host, token, ctx)
     if not conf.lstrip().startswith((b"#config-version", b"config ")):
-        sys.exit("Svaret ligner ikke en FortiGate-config. Tjek API-profilen (sysgrp read).")
-    print("Henter hitcounts ...")
+        sys.exit("The answer does not look like a FortiGate config. Check the API profile (sysgrp read).")
+    print("Fetching hit counts ...")
     try:
         hits = fgt_get(a.host, "/api/v2/monitor/firewall/policy?global=1", token, ctx)
     except SystemExit as e:
-        print(f"  Advarsel: {e}. Fortsætter uden hitcounts.")
+        print(f"  Warning: {e}. Continuing without hit counts.")
         hits = None
     del token
 
@@ -111,19 +112,19 @@ def main():
     if a.save_only:
         cf = f"{safe}-{stamp}.conf"
         open(cf, "wb").write(conf)
-        print(f"Gemt: {cf}")
+        print(f"Saved: {cf}")
         if hits:
             hf = f"{safe}-{stamp}-hitcounts.json"
             open(hf, "wb").write(hits)
-            print(f"Gemt: {hf}")
-        print(f"Upload filerne på {a.server}")
+            print(f"Saved: {hf}")
+        print(f"Upload the files at {a.server}")
         return
     files = {"config": (f"{safe}.conf", conf)}
     if hits:
         files["hits"] = (f"{safe}-hitcounts.json", hits)
-    print(f"Sender til {a.server} ...")
+    print(f"Sending to {a.server} ...")
     res = upload(a.server, files, {"customer": a.customer, "consultant": a.consultant})
-    print("Rapport klar (gyldig i 60 minutter):")
+    print("Report ready (valid for 60 minutes):")
     print("  " + a.server.rstrip("/") + res["url"])
 
 

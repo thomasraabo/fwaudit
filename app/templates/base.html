@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="da">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -10,11 +10,11 @@
 <body class="{% block bodyclass %}{% endblock %}">
 <header class="top">
   <a class="brand" href="{{ '#' if export else url_for('index') }}"><img src="{{ BRAND.logo_white }}" alt="{{ BRAND.name }}"><span class="app">fwaudit</span></a>
-  <span class="tag">FortiGate-sikkerhed og NIS2</span>
-  {% if not export %}<nav><a href="{{ url_for('index') }}">Ny audit</a><a href="{{ url_for('settings_page') }}">Indstillinger</a></nav>{% endif %}
+  <span class="tag">FortiGate security and NIS2</span>
+  {% if not export %}<nav><a href="{{ url_for('index') }}">New audit</a><a href="{{ url_for('settings_page') }}">Settings</a></nav>{% endif %}
 </header>
 <main>{% block main %}{% endblock %}</main>
-<footer class="foot">fwaudit {{ VERSION }}{% block footextra %} · Konfigurationer gemmes ikke. De ligger kun i hukommelsen og slettes automatisk.{% endblock %}</footer>
+<footer class="foot">fwaudit {{ VERSION }}{% block footextra %} · Configurations are not stored. They are kept in memory only and deleted automatically.{% endblock %}</footer>
 {% if not export %}<script src="{{ url_for('static', filename='app.js') }}"></script>{% endif %}
 </body>
 </html>

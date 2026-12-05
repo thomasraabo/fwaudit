@@ -1,0 +1,6 @@
+# Shell scripts must keep LF line endings, also when checked out on Windows
+*.sh       text eol=lf
+*.command  text eol=lf
+*.py       text eol=lf
+# Windows PowerShell is happiest with CRLF
+*.ps1      text eol=crlf

@@ -1,7 +1,7 @@
-"""Parser og serializer til FortiOS CLI-konfiguration (FortiGate backup og FortiManager CLI-eksport).
+"""Parser and serializer for FortiOS CLI configuration (FortiGate backup and FortiManager CLI export).
 
-Konfigurationen bliver til et træ af Block (config/edit) og Stmt (set/unset/delete m.fl.).
-Træet kan skrives ud igen, og et CLI-uddrag kan flettes ind (bruges til den rettede config).
+The configuration becomes a tree of Block (config/edit) and Stmt (set/unset/delete etc.).
+The tree can be written out again, and a CLI snippet can be merged in (used for the corrected config).
 """
 import re
 
@@ -26,7 +26,7 @@ def quote(val):
 
 
 class Stmt:
-    """En linje som set/unset/delete/append/select/clear/purge."""
+    """A line such as set/unset/delete/append/select/clear/purge."""
     __slots__ = ("cmd", "key", "args")
 
     def __init__(self, cmd, key=None, args=None):
@@ -40,7 +40,7 @@ class Stmt:
 
 
 class Block:
-    """config <path> eller edit <navn>. kind: root, config, edit."""
+    """config <path> or edit <name>. kind: root, config, edit."""
     __slots__ = ("kind", "name", "name_raw", "items", "parent")
 
     def __init__(self, kind, name="", name_raw=None, parent=None):
@@ -50,9 +50,9 @@ class Block:
         self.items = []
         self.parent = parent
 
-    # ---- opslag ----
+    # ---- lookups ----
     def get(self, key, default=None):
-        """Første værdi af 'set key'."""
+        """First value of 'set key'."""
         for it in self.items:
             if isinstance(it, Stmt) and it.cmd == "set" and it.key == key:
                 return it.values[0] if it.values else ""
@@ -89,7 +89,7 @@ class Block:
         return [it for it in self.items if isinstance(it, Block)]
 
     def walk(self):
-        """Alle blokke og linjer i træet (dybden først)."""
+        """All blocks and lines in the tree (depth first)."""
         for it in self.items:
             yield it
             if isinstance(it, Block):
@@ -111,7 +111,7 @@ class ParseError(ValueError):
 
 
 def tokenize(text):
-    """Deler teksten i linjer af tokens. Citerede strenge kan gå over flere linjer (certifikater)."""
+    """Splits the text into lines of tokens. Quoted strings may span several lines (certificates)."""
     lines, cur, i, n = [], [], 0, len(text)
     comments = []
     at_line_start = True
@@ -161,7 +161,7 @@ def tokenize(text):
 
 
 def parse(text):
-    """Returnerer (root, header) hvor header er kommentarlinjerne øverst (fx #config-version=...)."""
+    """Returns (root, header) where header is the comment lines at the top (e.g. #config-version=...)."""
     text = text.replace("﻿", "")
     lines, comments = tokenize(text)
     header = [c for idx, c in comments if idx == 0]
@@ -186,7 +186,7 @@ def parse(text):
             if top.kind == "edit":
                 stack.pop()
         elif word == "end":
-            if top.kind == "edit":  # manglende 'next' tolereres
+            if top.kind == "edit":  # a missing 'next' is tolerated
                 stack.pop()
                 top = stack[-1]
             if top.kind == "config":
@@ -198,7 +198,7 @@ def parse(text):
         else:
             top.items.append(Stmt(word, None, ln[1:]))
     if not any(isinstance(it, Block) for it in root.items):
-        raise ParseError("Filen ligner ikke en FortiGate/FortiManager CLI-konfiguration.")
+        raise ParseError("The file does not look like a FortiGate/FortiManager CLI configuration.")
     return root, header
 
 
@@ -225,10 +225,10 @@ def _dump(block, depth, out):
             out.append(ind + " ".join(parts))
 
 
-# ---------- Kontekster (VDOM) ----------
+# ---------- Contexts (VDOM) ----------
 
 class Context:
-    """En VDOM (eller hele enheden uden VDOMs). glob er der hvor 'system ...' ligger."""
+    """A VDOM (or the whole device without VDOMs). glob is where 'system ...' lives."""
 
     def __init__(self, name, vdom, glob, multi):
         self.name = name
@@ -237,7 +237,7 @@ class Context:
         self.multi = multi
 
     def cfg(self, path):
-        """Find 'config <path>' i VDOM'en, ellers i global."""
+        """Find 'config <path>' in the VDOM, otherwise in global."""
         return self.vdom.config(path) or self.glob.config(path)
 
     def cfg_edits(self, path):
@@ -246,7 +246,7 @@ class Context:
 
 
 def contexts(root):
-    """Finder VDOMs. Uden VDOMs er hele roden én kontekst."""
+    """Finds VDOMs. Without VDOMs the whole root is one context."""
     vdom_cfgs = root.configs("vdom")
     if not vdom_cfgs:
         return [Context("root", root, root, False)]
@@ -254,14 +254,14 @@ def contexts(root):
     found = {}
     for vc in vdom_cfgs:
         for e in vc.edits():
-            # Første 'config vdom' erklærer kun navnene; den med indhold vinder
+            # The first 'config vdom' only declares the names; the one with content wins
             if e.blocks() or e.name not in found:
                 found[e.name] = e
     return [Context(name, b, glob, True) for name, b in found.items()]
 
 
 def header_info(header):
-    """Model og firmware fra '#config-version=FGT60F-7.2.5-FW-build1517-230606:opmode=0:...'."""
+    """Model and firmware from '#config-version=FGT60F-7.2.5-FW-build1517-230606:opmode=0:...'."""
     info = {"model": None, "version": None, "build": None}
     for line in header:
         m = re.search(r"#config-version=([A-Z0-9]+)-(\d+\.\d+\.\d+)-FW-build(\d+)", line)
@@ -270,17 +270,17 @@ def header_info(header):
     return info
 
 
-# ---------- Fletning af ændringer ----------
+# ---------- Merging changes ----------
 
 def merge(root, snippet):
-    """Fletter et CLI-uddrag ind i træet, som FortiOS ville gøre det: set erstatter, unset fjerner,
-    delete fjerner en edit. Linjer der starter med # springes over."""
+    """Merges a CLI snippet into the tree the way FortiOS would: set replaces, unset removes,
+    delete removes an edit. Lines starting with # are skipped."""
     sroot, _ = parse(snippet) if snippet.strip() else (Block("root"), [])
     _merge(root, sroot)
 
 
 def _find_vdom_edit(target, name):
-    """I multi-VDOM-filer findes 'config vdom' flere gange. Vælg den edit med indhold."""
+    """In multi-VDOM files 'config vdom' appears several times. Pick the edit with content."""
     best = None
     for vc in target.configs("vdom"):
         e = vc.edit(name)
@@ -322,7 +322,7 @@ def _apply(target, st):
             if isinstance(old, Stmt) and old.cmd == "set" and old.key == st.key:
                 target.items[i] = st
                 return
-        # nye 'set' lægges før under-blokke, så rækkefølgen ligner FortiOS
+        # new 'set' lines go before sub-blocks so the order resembles FortiOS
         pos = next((i for i, x in enumerate(target.items) if isinstance(x, Block)), len(target.items))
         target.items.insert(pos, st)
     elif st.cmd == "unset":

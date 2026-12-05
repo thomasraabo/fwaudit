@@ -1,19 +1,19 @@
-"""Ændringsscript, rollback-script, change-plan og den rettede fulde konfiguration."""
+"""Change script, rollback script, change plan and the corrected full configuration."""
 import datetime
 
 import fortiparse
 from fortiparse import Block, Stmt, dump, parse
 
-MODE_DA = {"auto": "Sikker", "optional": "Kræver vurdering", "manual": "Manuel"}
+MODE_LABEL = {"auto": "Safe", "optional": "Needs review", "manual": "Manual"}
 
 
 def _active(cli):
-    """Linjer uden kommentarer."""
+    """Lines without comments."""
     return "\n".join(ln for ln in cli.splitlines() if not ln.lstrip().startswith("#")).strip()
 
 
 def full_config(original_text, findings, selected):
-    """Fletter de valgte rettelser ind i en frisk kopi af den originale config."""
+    """Merges the selected fixes into a fresh copy of the original config."""
     root, header = parse(original_text)
     applied = []
     for f in findings:
@@ -22,13 +22,13 @@ def full_config(original_text, findings, selected):
             if snip:
                 fortiparse.merge(root, snip)
                 applied.append(f)
-    note = [f"#fwaudit: {len(applied)} rettelser flettet ind {datetime.date.today().isoformat()}. "
-            "Gennemgå før gendannelse."]
+    note = [f"#fwaudit: {len(applied)} fixes merged {datetime.date.today().isoformat()}. "
+            "Review before restoring."]
     return dump(root, header + note), applied
 
 
 def rollback(original_root, snippet):
-    """Laver CLI, der sætter de berørte værdier tilbage til originalen."""
+    """Builds CLI that sets the affected values back to the original."""
     sroot, _ = parse(snippet) if snippet.strip() else (Block("root"), [])
     out = []
     _rb(original_root, sroot, 0, out)
@@ -43,7 +43,7 @@ def _find(target, it):
             return target.config("vdom")
         return target.config(it.name)
     if target.kind == "config" and target.name == "vdom" and target.parent is not None:
-        # vælg den VDOM-blok med indhold
+        # pick the VDOM block that has content
         best = None
         for vc in target.parent.configs("vdom"):
             e = vc.edit(it.name)
@@ -60,7 +60,7 @@ def _rb(orig, src, depth, out):
             o = _find(orig, it)
             if it.kind == "edit" and (o is None):
                 if src.kind == "config" and src.name != "vdom":
-                    out.append(f"{ind}delete {it.name_raw}")  # fandtes ikke før
+                    out.append(f"{ind}delete {it.name_raw}")  # did not exist before
                 continue
             sub = []
             _rb(o, it, depth + 1, sub)
@@ -85,28 +85,28 @@ def _rb(orig, src, depth, out):
                     tmp.items.append(e)
                     out += [ind + ln for ln in dump(tmp).rstrip("\n").splitlines()]
             elif it.cmd == "move":
-                out.append(f"{ind}# Flyt regel {it.key} tilbage manuelt")
+                out.append(f"{ind}# Move policy {it.key} back manually")
 
 
 def script(findings, selected, meta, original_root):
-    """Ændringsscript med kommentarer, rækkefølge og en rollback-del."""
+    """Change script with comments, ordering and a rollback section."""
     sel = [f for f in findings if f.fp in selected]
     today = datetime.date.today().isoformat()
     head = [
         "# ============================================================",
-        "# fwaudit ændringsscript",
-        f"# Kunde: {meta.get('customer') or '-'}   Enhed: {meta.get('device') or '-'}   Dato: {today}",
-        f"# Konsulent: {meta.get('consultant') or '-'}   Change: {meta.get('change') or '-'}",
-        "# Gennemgå hver blok før kørsel. Tag backup først:",
-        "#   execute backup config ...  (eller GUI: Backup > Configuration)",
-        "# Kør i en servicevindue. Ændringer markeret 'Kræver vurdering' kan påvirke drift.",
+        "# fwaudit change script",
+        f"# Customer: {meta.get('customer') or '-'}   Device: {meta.get('device') or '-'}   Date: {today}",
+        f"# Consultant: {meta.get('consultant') or '-'}   Change: {meta.get('change') or '-'}",
+        "# Review each block before running it. Take a backup first:",
+        "#   execute backup config ...  (or GUI: Backup > Configuration)",
+        "# Run in a maintenance window. Changes marked 'Needs review' can affect operations.",
         "# ============================================================", ""]
     body = []
     rb = []
     for f in sel:
-        body.append(f"# --- [{f.check}] {f.title} ({MODE_DA[f.fix_mode]}) ---")
+        body.append(f"# --- [{f.check}] {f.title} ({MODE_LABEL[f.fix_mode]}) ---")
         if f.fix_mode == "manual":
-            body.append("# Manuel ændring, kræver input. Kør ikke som den står.")
+            body.append("# Manual change, needs input. Do not run as is.")
             body += [ln if ln.startswith("#") else "# " + ln for ln in f.cli.splitlines()] if f.cli else [
                 "# " + f.fix]
         else:
@@ -115,51 +115,51 @@ def script(findings, selected, meta, original_root):
             if r:
                 rb.append(f"# --- rollback [{f.check}] {f.title} ---\n{r}")
         body.append("")
-    rb.reverse()  # sidste ændring rulles tilbage først
+    rb.reverse()  # the last change is rolled back first
     rbtext = "\n".join(["# ============================================================",
-                        "# ROLLBACK: sætter de ændrede værdier tilbage til den uploadede config",
+                        "# ROLLBACK: sets the changed values back to the uploaded config",
                         "# ============================================================"] + rb) + "\n"
     return "\n".join(head + body) + "\n", rbtext
 
 
 def change_plan(findings, selected, meta, notes):
-    """Tekst til change request / MOP."""
+    """Text for a change request / MOP."""
     sel = [f for f in findings if f.fp in selected]
-    lines = [f"Change plan: firewall-hardening {meta.get('device') or ''}".strip(),
-             f"Kunde: {meta.get('customer') or '-'}   Konsulent: {meta.get('consultant') or '-'}   "
-             f"Dato: {datetime.date.today().isoformat()}", "",
-             "Forudsætninger:",
-             "- Fuld config-backup taget og gemt uden for enheden",
-             "- Konsol- eller out-of-band-adgang klar, hvis admin-adgang ændres",
-             "- Modparter informeret, hvis VPN-indstillinger ændres", "",
-             "Trin:"]
+    lines = [f"Change plan: firewall hardening {meta.get('device') or ''}".strip(),
+             f"Customer: {meta.get('customer') or '-'}   Consultant: {meta.get('consultant') or '-'}   "
+             f"Date: {datetime.date.today().isoformat()}", "",
+             "Prerequisites:",
+             "- Full config backup taken and stored off the device",
+             "- Console or out-of-band access ready if admin access is changed",
+             "- Peers informed if VPN settings are changed", "",
+             "Steps:"]
     for i, f in enumerate(sel, 1):
-        risk = {"auto": "Lav", "optional": "Middel", "manual": "Afhænger af design"}[f.fix_mode]
+        risk = {"auto": "Low", "optional": "Medium", "manual": "Depends on design"}[f.fix_mode]
         lines.append(f"{i}. [{f.check}] {f.title}")
-        lines.append(f"   Handling: {f.fix}")
-        lines.append(f"   Risiko: {risk}. Påvirkning: {_impact(f)}")
-        lines.append(f"   Verifikation: {_verify(f)}")
+        lines.append(f"   Action: {f.fix}")
+        lines.append(f"   Risk: {risk}. Impact: {_impact(f)}")
+        lines.append(f"   Verification: {_verify(f)}")
         if notes.get(f.fp):
             lines.append(f"   Note: {notes[f.fp]}")
-    lines += ["", "Rollback: kør rollback-scriptet eller gendan backuppen."]
+    lines += ["", "Rollback: run the rollback script or restore the backup."]
     return "\n".join(lines) + "\n"
 
 
 def _impact(f):
     if f.check.startswith("VPN"):
-        return "Tunnelen genforhandles og kan være nede, til modparten er ændret."
+        return "The tunnel renegotiates and may be down until the peer has been changed."
     if f.check in ("ADM-002", "ADM-003"):
-        return "Kan afbryde administrativ adgang. Test fra management-net før logout."
+        return "May interrupt administrative access. Test from the management network before logging out."
     if f.check.startswith("FW") or f.check.startswith("OBJ"):
-        return "Kan påvirke trafik, som reglen/objektet håndterer."
-    return "Ingen forventet påvirkning af trafik."
+        return "May affect traffic handled by the policy/object."
+    return "No expected impact on traffic."
 
 
 def _verify(f):
     if f.check.startswith("VPN"):
-        return "diagnose vpn ike gateway list / tunnel-status i GUI."
+        return "diagnose vpn ike gateway list / tunnel status in the GUI."
     if f.check.startswith("LOG") or f.check in ("FW-006", "FW-007"):
-        return "Tjek at nye logs kommer frem i Log & Report / FortiAnalyzer."
+        return "Check that new logs appear in Log & Report / FortiAnalyzer."
     if f.check.startswith("ADM"):
-        return "Log ind igen fra management-net og bekræft adgang."
-    return "show <sektion> og test den berørte trafik."
+        return "Log in again from the management network and confirm access."
+    return "show <section> and test the affected traffic."

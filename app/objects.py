@@ -1,4 +1,4 @@
-"""Opløsning af adresse-, service- og interface-objekter til mængder, så regler kan sammenlignes."""
+"""Resolves address, service and interface objects into sets so policies can be compared."""
 import ipaddress
 
 FULL = (0, 2**32 - 1)
@@ -20,7 +20,7 @@ def _merge(iv):
 
 
 def _covers(outer, inner):
-    """Er alle intervaller i inner dækket af outer (begge sammenflettede)?"""
+    """Are all intervals in inner covered by outer (both merged)?"""
     for lo, hi in inner:
         if not any(a <= lo and hi <= b for a, b in outer):
             return False
@@ -28,7 +28,7 @@ def _covers(outer, inner):
 
 
 class Set_:
-    """En mængde af ranges (IP eller porte) plus navne, vi ikke kan regne på (fqdn, geo, ...)."""
+    """A set of ranges (IPs or ports) plus names we cannot compute with (fqdn, geo, ...)."""
     __slots__ = ("all", "ranges", "tokens")
 
     def __init__(self, all_=False, ranges=None, tokens=None):
@@ -59,7 +59,7 @@ class Resolver:
         self.zones = zones
         self._cache = {}
 
-    # ---- adresser ----
+    # ---- addresses ----
     def address(self, names, depth=0):
         s = Set_()
         for n in names:
@@ -110,7 +110,7 @@ class Resolver:
         return Set_(tokens=[e.name])
 
     def is_broad_address(self, names):
-        """'all' eller et net på /8 eller større."""
+        """'all' or a network of /8 or larger."""
         s = self.address(names)
         if s.all:
             return True
@@ -161,7 +161,7 @@ class Resolver:
         return Set_(ranges=ranges)
 
     def tcp_ports(self, names):
-        """Destinationsporte (TCP+UDP) en service-liste åbner for. None betyder alle."""
+        """Destination ports (TCP+UDP) a service list opens. None means all."""
         s = self.service(names)
         if s.all:
             return None

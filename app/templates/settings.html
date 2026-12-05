@@ -1,31 +1,31 @@
 {% extends "base.html" %}
 {% block main %}
-<h1>Indstillinger</h1>
+<h1>Settings</h1>
 {% if msg %}<div class="alert ok">{{ msg }}</div>{% endif %}
 {% if err %}<div class="alert err">{{ err }}</div>{% endif %}
 {% if not admin %}
 <form class="card narrow" method="post">
   <input type="hidden" name="csrf" value="{{ csrf_token() }}">
   <input type="hidden" name="action" value="login">
-  <label>Admin-kode<input type="password" name="password" autocomplete="current-password" autofocus></label>
-  <button class="btn primary">Log ind</button>
+  <label>Admin password<input type="password" name="password" autocomplete="current-password" autofocus></label>
+  <button class="btn primary">Log in</button>
 </form>
 {% else %}
 <form class="card" method="post">
   <input type="hidden" name="csrf" value="{{ csrf_token() }}">
   <input type="hidden" name="action" value="save">
   <h3>OpenRouter</h3>
-  <label>API-nøgle {% if has_key %}<span class="hint">(gemt: {{ key_hint }})</span>{% endif %}
-    <input type="password" name="openrouter_key" placeholder="{{ 'Lad stå tom for at beholde' if has_key else 'sk-or-...' }}" autocomplete="off"></label>
-  {% if has_key %}<label class="check"><input type="checkbox" name="clear_key" value="1"> Fjern nøglen</label>{% endif %}
+  <label>API key {% if has_key %}<span class="hint">(saved: {{ key_hint }})</span>{% endif %}
+    <input type="password" name="openrouter_key" placeholder="{{ 'Leave empty to keep the current key' if has_key else 'sk-or-...' }}" autocomplete="off"></label>
+  {% if has_key %}<label class="check"><input type="checkbox" name="clear_key" value="1"> Remove the key</label>{% endif %}
   <label>Model<input name="model" list="models" value="{{ s.model }}"></label>
-  <label>Reservemodel (bruges hvis den første fejler)<input name="fallback_model" list="models" value="{{ s.fallback_model }}"></label>
+  <label>Fallback model (used if the first one fails)<input name="fallback_model" list="models" value="{{ s.fallback_model }}"></label>
   <datalist id="models">{% for m in models %}<option value="{{ m.id }}">{{ m.name }} ({{ (m.context or 0)//1000 }}k)</option>{% endfor %}</datalist>
   {% if merr %}<p class="hint">{{ merr }}</p>{% endif %}
-  <p class="hint">Anbefalet: <code>{{ default }}</code> (stort kontekstvindue, god til lange, strukturerede input).
-    Reserve: <code>{{ fallback }}</code>. Gratis modeller skal være tilladt i privatlivsindstillingerne på openrouter.ai, og udbyderne logger input.</p>
-  <button class="btn primary">Gem</button>
+  <p class="hint">Recommended: <code>{{ default }}</code> (large context window, good with long structured input).
+    Fallback: <code>{{ fallback }}</code>. Free models must be allowed in the privacy settings on openrouter.ai, and the providers log input.</p>
+  <button class="btn primary">Save</button>
 </form>
-<form method="post" class="inline"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="action" value="logout"><button class="btn">Log ud</button></form>
+<form method="post" class="inline"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="action" value="logout"><button class="btn">Log out</button></form>
 {% endif %}
 {% endblock %}

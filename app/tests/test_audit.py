@@ -80,7 +80,7 @@ def test_crlf_and_bom():
     assert len(a2.findings) == len(Audit(SAMPLE).findings)
 
 
-# ---------- kontroller ----------
+# ---------- checks ----------
 
 def test_expected_findings(a):
     expected = {"FW-001", "FW-003", "FW-004", "FW-006", "FW-007", "FW-009", "FW-010", "FW-011", "FW-012",
@@ -98,11 +98,11 @@ def test_any_any_is_policy_3(a):
 
 def test_shadowing(a):
     titles = {f.title: f.severity for f in by(a, "FW-004")}
-    # #2 dækkes af #1 med samme action: overflødig
+    # #2 is covered by #1 with the same action: redundant
     assert any("#2" in t and s == "low" for t, s in titles.items())
-    # #8 deny dækkes af #1 accept: reel fejl
+    # #8 deny is covered by #1 accept: a real mistake
     assert any("#8" in t and s == "medium" for t, s in titles.items())
-    # #5 (RDP fra wan) er ikke skygget
+    # #5 (RDP from wan) is not shadowed
     assert not any("#5" in t for t in titles)
 
 
@@ -121,7 +121,7 @@ def test_rdp_vip(a):
 
 def test_unused_objects(a):
     objs = by(a, "OBJ-001")[0].objects
-    assert "LAN_NET_COPY (adresser)" in objs and "LEGACY_APP (services)" in objs
+    assert "LAN_NET_COPY (addresses)" in objs and "LEGACY_APP (services)" in objs
     assert not any(o.startswith(("LAN_NET (", "WEB01", "HTTP ", "ALL ")) for o in objs)
 
 
@@ -234,13 +234,13 @@ def test_multivdom_full_config_merge():
     conf, applied = remediate.full_config(m.text, m.findings, sel)
     r2 = Audit(conf)
     assert "FW-006" not in ids(r2) and "ADM-001" not in ids(r2)
-    # kun én 'edit kunde1' med indhold, ingen dubletter
+    # only one 'edit kunde1' with content, no duplicates
     root, _ = fortiparse.parse(conf)
     kunde = [e for vc in root.configs("vdom") for e in vc.edits() if e.name == "kunde1" and e.blocks()]
     assert len(kunde) == 1
 
 
-# ---------- rettelser ----------
+# ---------- fixes ----------
 
 def test_full_config_fixes_auto_findings(a):
     sel = {f.fp for f in a.findings if f.fix_mode == "auto"}
@@ -250,7 +250,7 @@ def test_full_config_fixes_auto_findings(a):
     for chk in fixed:
         assert chk not in ids(after), chk
     assert after.score > a.score
-    # hemmeligheder bevares i den rettede config
+    # secrets are kept in the corrected config
     assert "ENC SH2xxxxxxxx" in conf
 
 
@@ -283,8 +283,8 @@ def test_rollback_restores_original(a):
 
 def test_script_has_header_and_comments(a):
     sel = {f.fp for f in a.findings}
-    s, rb = remediate.script(a.findings, sel, {"customer": "Kunde A/S"}, a.root)
-    assert "Kunde: Kunde A/S" in s and "ROLLBACK" in rb
+    s, rb = remediate.script(a.findings, sel, {"customer": "Customer Ltd"}, a.root)
+    assert "Customer: Customer Ltd" in s and "ROLLBACK" in rb
     for ln in s.splitlines():
         assert "<" not in ln or ln.lstrip().startswith("#"), ln
 
@@ -292,10 +292,10 @@ def test_script_has_header_and_comments(a):
 def test_change_plan(a):
     sel = {f.fp for f in a.findings if f.fix_mode == "auto"}
     p = remediate.change_plan(a.findings, sel, {"customer": "X"}, {})
-    assert "Verifikation" in p and "Rollback" in p
+    assert "Verification" in p and "Rollback" in p
 
 
-# ---------- hitcounts og sammenligning ----------
+# ---------- hit counts and comparison ----------
 
 def test_hitcounts():
     hits = json.dumps({"vdom": "root", "results": [
@@ -317,7 +317,7 @@ def test_hitcounts_global_list():
 
 def test_hitcounts_bad():
     with pytest.raises(HitError):
-        parse_hits("ikke json")
+        parse_hits("not json")
     with pytest.raises(HitError):
         parse_hits("{}")
 
@@ -337,10 +337,10 @@ def test_ai_context_has_no_secrets_or_public_ips(a):
     blob = json.dumps([ctx, findings])
     assert "ENC " not in blob and "SH2" not in blob and "FW-DEMO-01" not in blob
     assert '"alias"' not in blob and "Fortinet_Factory" not in blob
-    assert "198.51.100.5" not in blob  # remote-gw er fjernet
+    assert "198.51.100.5" not in blob  # remote-gw is removed
     assert "203.0.113." in blob or "VIP" in blob
-    assert "192.168.1.0" in blob  # private net beholdes
-    assert "jens" not in blob and "netadmin" not in blob  # persondata
+    assert "192.168.1.0" in blob  # private networks are kept
+    assert "jens" not in blob and "netadmin" not in blob  # personal data
 
 
 def test_ai_strict_replaces_names(a):

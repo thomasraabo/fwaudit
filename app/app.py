@@ -1,6 +1,6 @@
-"""fwaudit: upload en FortiGate/FortiManager-konfiguration og få en rapport, anbefalinger og rettelser.
+"""fwaudit: upload a FortiGate/FortiManager configuration and get a report, recommendations and fixes.
 
-Intet gemmes på disk. En audit ligger i hukommelsen i STORE_TTL sekunder og forsvinder derefter.
+Nothing is stored on disk. An audit is kept in memory for STORE_TTL seconds and then disappears.
 """
 import csv
 import datetime
@@ -13,7 +13,7 @@ import secrets
 import threading
 import time
 
-from flask import (Flask, Response, abort, jsonify, redirect, render_template, request, session, url_for)
+from flask import (Flask, Response, abort, g, jsonify, redirect, render_template, request, session, url_for)
 
 import ai
 import remediate
@@ -21,9 +21,9 @@ from brand import BRAND
 from audit import Audit, compare
 from fortiparse import ParseError
 from hitcounts import HitError, parse_hits
-from nis2 import AREAS, SEV_DA, SEVERITIES
+from nis2 import AREAS, SEV_LABEL, SEVERITIES
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 STORE_TTL = int(os.environ.get("STORE_TTL", "3600"))
 MAX_UPLOAD = 15 * 1024 * 1024
 DATA_DIR = os.environ.get("DATA_DIR", "/data")
@@ -41,8 +41,22 @@ if os.environ.get("BEHIND_PROXY") == "1":
 _store, _lock = {}, threading.Lock()
 _rate, _rate_lock = {}, threading.Lock()
 
+STATUS_LABEL = {"open": "Open", "fix": "To be fixed", "accepted": "Accepted risk", "na": "Not applicable"}
 
-# ---------- lager og hastighedsbegrænsning ----------
+# Every output the report offers: label, file suffix, mime type, how it is previewed
+OUTPUTS = {
+    "report": ("Report (HTML)", "report.html", "text/html; charset=utf-8", "frame"),
+    "pdf": ("Report (PDF)", "report.pdf", "application/pdf", "frame"),
+    "script": ("Change script", "changes.txt", "text/plain; charset=utf-8", "text"),
+    "rollback": ("Rollback", "rollback.txt", "text/plain; charset=utf-8", "text"),
+    "config": ("Corrected config", "corrected.conf", "text/plain; charset=utf-8", "text"),
+    "plan": ("Change plan", "change-plan.txt", "text/plain; charset=utf-8", "text"),
+    "csv": ("CSV", "findings.csv", "text/csv; charset=utf-8", "table"),
+    "json": ("JSON", "audit.json", "application/json; charset=utf-8", "text"),
+}
+
+
+# ---------- store and rate limiting ----------
 
 def put(entry):
     rid = secrets.token_urlsafe(16)
@@ -81,7 +95,7 @@ def limited(kind, limit, window):
     return False
 
 
-# ---------- indstillinger ----------
+# ---------- settings ----------
 
 def settings():
     s = {"openrouter_key": os.environ.get("OPENROUTER_API_KEY", ""), "model": ai.DEFAULT_MODEL,
@@ -113,15 +127,18 @@ def check_csrf():
         abort(400)
 
 
-app.jinja_env.globals.update(csrf_token=csrf_token, BRAND=BRAND, SEV_DA=SEV_DA, AREAS=AREAS, VERSION=VERSION,
-                             SEVERITIES=SEVERITIES, MODE_DA=remediate.MODE_DA)
+app.jinja_env.globals.update(csrf_token=csrf_token, BRAND=BRAND, SEV_LABEL=SEV_LABEL, AREAS=AREAS,
+                             VERSION=VERSION, SEVERITIES=SEVERITIES, MODE_LABEL=remediate.MODE_LABEL,
+                             STATUS_LABEL=STATUS_LABEL, OUTPUTS=OUTPUTS)
 
 
 @app.after_request
 def headers(resp):
+    # Previews of the report and PDF are shown in a frame on our own page
+    ancestors = "'self'" if g.get("frameable") else "'none'"
     resp.headers.setdefault("Content-Security-Policy",
                             "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
-                            "script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+                            f"script-src 'self'; frame-ancestors {ancestors}; base-uri 'none'; form-action 'self'")
     resp.headers["X-Content-Type-Options"] = "nosniff"
     resp.headers["Referrer-Policy"] = "no-referrer"
     resp.headers["Cache-Control"] = "no-store"
@@ -145,7 +162,7 @@ def _read(field):
         return None, None
     raw = f.read(MAX_UPLOAD + 1)
     if len(raw) > MAX_UPLOAD:
-        raise ValueError("Filen er større end 15 MB.")
+        raise ValueError("The file is larger than 15 MB.")
     return _decode(raw), f.filename
 
 
@@ -153,9 +170,9 @@ def do_upload():
     text, name = _read("config")
     if not text:
         text = request.form.get("config_text", "")
-        name = "indsat tekst"
+        name = "pasted text"
     if not text.strip():
-        raise ValueError("Vælg en konfigurationsfil.")
+        raise ValueError("Choose a configuration file.")
     hits = None
     htext, _ = _read("hits")
     if htext:
@@ -179,22 +196,23 @@ def index():
 @app.post("/upload")
 def upload():
     if limited("upload", 30, 600):
-        return render_template("index.html", error="For mange uploads. Vent et par minutter.",
+        return render_template("index.html", error="Too many uploads. Wait a few minutes.",
                                ttl=STORE_TTL // 60), 429
     try:
         rid = do_upload()
     except (ParseError, HitError, ValueError) as e:
         return render_template("index.html", error=str(e), ttl=STORE_TTL // 60), 400
     except RecursionError:
-        return render_template("index.html", error="Konfigurationen er for dybt indlejret.", ttl=STORE_TTL // 60), 400
+        return render_template("index.html", error="The configuration is nested too deeply.",
+                               ttl=STORE_TTL // 60), 400
     return redirect(url_for("report", rid=rid))
 
 
 @app.post("/api/upload")
 def api_upload():
-    """Bruges af collector-scriptet."""
+    """Used by the collector scripts."""
     if limited("upload", 30, 600):
-        return jsonify(error="For mange uploads."), 429
+        return jsonify(error="Too many uploads."), 429
     try:
         rid = do_upload()
     except (ParseError, HitError, ValueError) as e:
@@ -204,23 +222,20 @@ def api_upload():
 
 @app.errorhandler(413)
 def too_big(_):
-    return render_template("index.html", error="Filen er for stor (højst 15 MB).", ttl=STORE_TTL // 60), 413
+    return render_template("index.html", error="The file is too large (max 15 MB).", ttl=STORE_TTL // 60), 413
 
 
 @app.errorhandler(404)
 def not_found(_):
-    return render_template("index.html", error="Rapporten findes ikke længere. Rapporter slettes automatisk "
-                           f"efter {STORE_TTL // 60} minutter. Upload igen.", ttl=STORE_TTL // 60), 404
+    return render_template("index.html", error="The report no longer exists. Reports are deleted automatically "
+                           f"after {STORE_TTL // 60} minutes. Please upload again.", ttl=STORE_TTL // 60), 404
 
 
-# ---------- rapport ----------
+# ---------- report ----------
 
-MAANEDER = ["januar", "februar", "marts", "april", "maj", "juni", "juli", "august", "september", "oktober",
-            "november", "december"]
+def long_date(d):
+    return d.strftime("%d %B %Y").lstrip("0")
 
-
-def dato(d):
-    return f"{d.day}. {MAANEDER[d.month - 1]} {d.year}"
 
 def _ctx(rid, e, export=False):
     a = e["audit"]
@@ -230,7 +245,8 @@ def _ctx(rid, e, export=False):
     from checks import CATEGORIES
     return dict(rid=rid, a=a, meta=e["meta"], cmp=e["compare"], ai_result=e["ai"], counts=a.counts(),
                 top=a.top(), cats=[(c, cats[c]) for c in CATEGORIES if c in cats], export=export,
-                state=e.get("state", {}), today=datetime.date.today().isoformat(), today_long=dato(datetime.date.today()),
+                state=e.get("state", {}), today=datetime.date.today().isoformat(),
+                today_long=long_date(datetime.date.today()),
                 expires=int((e["created"] + STORE_TTL - time.time()) // 60))
 
 
@@ -243,7 +259,7 @@ def report(rid):
 def run_ai(rid):
     e = get(rid)
     if limited("ai", 10, 3600):
-        return jsonify(error="For mange AI-analyser fra din adresse. Prøv igen om lidt."), 429
+        return jsonify(error="Too many AI analyses from your address. Try again shortly."), 429
     s = settings()
     try:
         res = ai.analyse(e["audit"], s["openrouter_key"], s.get("model"), s.get("fallback_model"),
@@ -267,68 +283,132 @@ def _state_from_form(e):
     return sel, status, notes
 
 
+def _saved_state(e):
+    """The selection last posted from the report, or the defaults (all safe fixes) if none yet."""
+    st = e.get("state") or {}
+    if "sel" not in st:
+        st = {"sel": {f.fp for f in e["audit"].findings if f.fix_mode == "auto"}, "status": {}, "notes": {}}
+    return st["sel"], st["status"], st["notes"]
+
+
 def _fname(e, suffix):
     base = re.sub(r"[^A-Za-z0-9_.-]+", "_", (e["meta"].get("customer") or "") + "_" +
                   (e["meta"].get("device") or "fortigate")).strip("_") or "fwaudit"
     return f"{base}_{datetime.date.today().isoformat()}_{suffix}"
 
 
-def _download(body, name, mime="text/plain; charset=utf-8"):
-    return Response(body, mimetype=mime.split(";")[0], headers={
-        "Content-Disposition": f'attachment; filename="{name}"', "Content-Type": mime})
+def _csv_rows(a, status, notes):
+    rows = [["ID", "Check", "Severity", "Category", "VDOM", "Title", "Objects", "Recommendation", "NIS2",
+             "Status", "Note", "Fix"]]
+    for f in a.findings:
+        rows.append([f.fp, f.check, SEV_LABEL[f.severity], f.category, f.vdom or "", f.title,
+                     ", ".join(f.objects), f.fix, ",".join(f.nis2), STATUS_LABEL.get(status.get(f.fp), "Open"),
+                     notes.get(f.fp, ""), remediate.MODE_LABEL[f.fix_mode]])
+    return rows
 
 
-@app.post("/r/<rid>/export/<kind>")
-def export(rid, kind):
-    e = get(rid)
+def _report_html(rid, e):
+    css = open(os.path.join(app.static_folder, "style.css"), encoding="utf-8").read()
+    return render_template("report.html", css=css, **_ctx(rid, e, export=True))
+
+
+def build_output(rid, e, kind, sel, status, notes):
+    """Returns the body (str or bytes) of one output."""
     a = e["audit"]
-    sel, status, notes = _state_from_form(e)
-    # fund markeret 'accepteret risiko' eller 'ikke relevant' kommer ikke med i ændringer
+    # findings marked 'accepted risk' or 'not applicable' are left out of the changes
     fix_sel = {fp for fp in sel if status.get(fp) not in ("accepted", "na")}
     if kind == "script":
         s, rb = remediate.script(a.findings, fix_sel, e["meta"], a.root)
-        return _download(s + "\n" + rb, _fname(e, "aendringer.txt"))
+        return s + "\n" + rb
     if kind == "rollback":
-        _, rb = remediate.script(a.findings, fix_sel, e["meta"], a.root)
-        return _download(rb, _fname(e, "rollback.txt"))
+        return remediate.script(a.findings, fix_sel, e["meta"], a.root)[1]
     if kind == "config":
-        conf, _ = remediate.full_config(a.text, a.findings, fix_sel)
-        return _download(conf, _fname(e, "rettet.conf"))
+        return remediate.full_config(a.text, a.findings, fix_sel)[0]
     if kind == "plan":
-        return _download(remediate.change_plan(a.findings, fix_sel, e["meta"], notes), _fname(e, "change-plan.txt"))
+        return remediate.change_plan(a.findings, fix_sel, e["meta"], notes)
     if kind == "csv":
         buf = io.StringIO()
-        w = csv.writer(buf, delimiter=";")
-        w.writerow(["ID", "Kontrol", "Alvor", "Kategori", "VDOM", "Titel", "Objekter", "Anbefaling", "NIS2",
-                    "Status", "Note", "Rettelse"])
-        st_da = {"open": "Åben", "fix": "Rettes", "accepted": "Accepteret risiko", "na": "Ikke relevant"}
-        for f in a.findings:
-            w.writerow([f.fp, f.check, SEV_DA[f.severity], f.category, f.vdom or "", f.title,
-                        ", ".join(f.objects), f.fix, ",".join(f.nis2), st_da.get(status.get(f.fp), "Åben"),
-                        notes.get(f.fp, ""), remediate.MODE_DA[f.fix_mode]])
-        return _download("﻿" + buf.getvalue(), _fname(e, "fund.csv"), "text/csv; charset=utf-8")
+        csv.writer(buf, delimiter=";").writerows(_csv_rows(a, status, notes))
+        return "﻿" + buf.getvalue()
     if kind == "json":
         data = {"tool": f"fwaudit {VERSION}", "date": datetime.date.today().isoformat(), "meta": e["meta"],
                 "device": {k: a.overview[k] for k in ("model", "version", "build", "hostname", "ha", "vdoms")},
                 "score": a.score, "grade": a.grade,
                 "findings": [{**f.to_dict(), "status": status.get(f.fp, "open"), "note": notes.get(f.fp, "")}
                              for f in a.findings], "ai": e["ai"], "compare": e["compare"]}
-        return _download(json.dumps(data, ensure_ascii=False, indent=2), _fname(e, "audit.json"),
-                         "application/json; charset=utf-8")
+        return json.dumps(data, ensure_ascii=False, indent=2)
     if kind == "report":
-        css = open(os.path.join(app.static_folder, "style.css"), encoding="utf-8").read()
-        html = render_template("report.html", css=css, **_ctx(rid, e, export=True))
-        return _download(html, _fname(e, "rapport.html"), "text/html; charset=utf-8")
+        return _report_html(rid, e)
+    if kind == "pdf":
+        try:
+            from weasyprint import HTML
+        except (ImportError, OSError):
+            abort(503, "PDF generation is not available on this server.")
+        return HTML(string=_report_html(rid, e), base_url=request.host_url).write_pdf()
     abort(404)
 
 
-# ---------- indstillinger ----------
+def _file(body, name, mime, inline=False):
+    disp = "inline" if inline else "attachment"
+    return Response(body, mimetype=mime.split(";")[0], headers={
+        "Content-Disposition": f'{disp}; filename="{name}"', "Content-Type": mime})
+
+
+@app.post("/r/<rid>/export/<kind>")
+def export(rid, kind):
+    """Direct download (also used by scripts)."""
+    if kind not in OUTPUTS:
+        abort(404)
+    e = get(rid)
+    sel, status, notes = _state_from_form(e)
+    _, suffix, mime, _ = OUTPUTS[kind]
+    return _file(build_output(rid, e, kind, sel, status, notes), _fname(e, suffix), mime)
+
+
+@app.post("/r/<rid>/view/<kind>")
+def view(rid, kind):
+    """Shows the output on a page and starts the download of the file at the same time."""
+    if kind not in OUTPUTS:
+        abort(404)
+    e = get(rid)
+    sel, status, notes = _state_from_form(e)
+    label, suffix, mime, how = OUTPUTS[kind]
+    body, rows = None, None
+    if how == "text":
+        body = build_output(rid, e, kind, sel, status, notes)
+    elif how == "table":
+        rows = _csv_rows(e["audit"], status, notes)
+    return render_template("view.html", rid=rid, kind=kind, label=label, how=how, body=body, rows=rows,
+                           filename=_fname(e, suffix), meta=e["meta"],
+                           expires=int((e["created"] + STORE_TTL - time.time()) // 60))
+
+
+@app.get("/r/<rid>/file/<kind>")
+def file(rid, kind):
+    """The file for the selection last made on the report. ?inline=1 shows it in the preview frame."""
+    if kind not in OUTPUTS:
+        abort(404)
+    e = get(rid)
+    sel, status, notes = _saved_state(e)
+    _, suffix, mime, _ = OUTPUTS[kind]
+    inline = request.args.get("inline") == "1"
+    if inline:
+        g.frameable = True
+    return _file(build_output(rid, e, kind, sel, status, notes), _fname(e, suffix), mime, inline)
+
+
+@app.errorhandler(503)
+def unavailable(ex):
+    return Response(getattr(ex, "description", "Unavailable"), 503, mimetype="text/plain")
+
+
+# ---------- settings page ----------
 
 def admin_ok():
     return session.get("admin") is True
 
 
-@app.route("/indstillinger", methods=["GET", "POST"])
+@app.route("/settings", methods=["GET", "POST"])
 def settings_page():
     pw = os.environ.get("FWAUDIT_ADMIN_PASSWORD", "")
     msg = err = None
@@ -336,13 +416,13 @@ def settings_page():
         check_csrf()
         if request.form.get("action") == "login":
             if limited("login", 5, 900):
-                err = "For mange forsøg. Vent 15 minutter."
+                err = "Too many attempts. Wait 15 minutes."
             elif pw and hmac.compare_digest(request.form.get("password", ""), pw):
                 session.clear()
                 session["admin"] = True
                 csrf_token()
             else:
-                err = "Forkert kode." if pw else "FWAUDIT_ADMIN_PASSWORD er ikke sat på serveren."
+                err = "Wrong password." if pw else "FWAUDIT_ADMIN_PASSWORD is not set on the server."
         elif request.form.get("action") == "logout":
             session.clear()
         elif admin_ok() and request.form.get("action") == "save":
@@ -355,23 +435,42 @@ def settings_page():
             s["model"] = request.form.get("model", "").strip() or ai.DEFAULT_MODEL
             s["fallback_model"] = request.form.get("fallback_model", "").strip()
             save_settings(s)
-            msg = "Gemt."
+            msg = "Saved."
     s = settings()
     models, merr = [], None
     if admin_ok():
         try:
             models = ai.free_models()
         except Exception:
-            merr = "Kunne ikke hente modellisten fra OpenRouter lige nu."
+            merr = "Could not fetch the model list from OpenRouter right now."
     return render_template("settings.html", admin=admin_ok(), s=s, has_key=bool(s["openrouter_key"]),
                            key_hint=("…" + s["openrouter_key"][-4:]) if s["openrouter_key"] else "", models=models,
                            merr=merr, msg=msg, err=err, default=ai.DEFAULT_MODEL, fallback=ai.FALLBACK_MODEL)
 
 
+@app.get("/indstillinger")
+def old_settings():
+    return redirect(url_for("settings_page"), 301)
+
+
+# ---------- collectors ----------
+
+COLLECTORS = {
+    "windows": ("fwaudit-collect.ps1", "text/plain; charset=utf-8"),
+    "mac": ("fwaudit-collect.command", "text/plain; charset=utf-8"),
+    "python": ("fwaudit-collect.py", "text/x-python; charset=utf-8"),
+}
+
+
 @app.get("/collector")
-def collector():
-    path = os.path.join(os.path.dirname(__file__), "collector", "fwaudit-collect.py")
-    return _download(open(path, encoding="utf-8").read(), "fwaudit-collect.py", "text/x-python; charset=utf-8")
+@app.get("/collector/<os_>")
+def collector(os_="python"):
+    if os_ not in COLLECTORS:
+        abort(404)
+    name, mime = COLLECTORS[os_]
+    path = os.path.join(os.path.dirname(__file__), "collector", name)
+    with open(path, "rb") as f:
+        return _file(f.read(), name, mime)
 
 
 @app.get("/health")

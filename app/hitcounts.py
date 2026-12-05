@@ -1,7 +1,7 @@
-"""Hitcounts fra FortiGate selv (ikke FortiAnalyzer).
+"""Hit counts from the FortiGate itself (not FortiAnalyzer).
 
-Accepterer JSON fra REST API'et:  GET /api/v2/monitor/firewall/policy?vdom=<vdom>
-(eller med ?global=1 for alle VDOMs). Hentes fx med:
+Accepts JSON from the REST API:  GET /api/v2/monitor/firewall/policy?vdom=<vdom>
+(or with ?global=1 for all VDOMs). Fetch it e.g. with:
   curl -k -H "Authorization: Bearer <token>" "https://<fgt>/api/v2/monitor/firewall/policy?global=1"
 """
 import datetime
@@ -15,11 +15,11 @@ class HitError(ValueError):
 
 
 def parse_hits(text):
-    """Returnerer {vdom eller None: {policyid: {"hits", "bytes", "last_used"}}}."""
+    """Returns {vdom or None: {policyid: {"hits", "bytes", "last_used"}}}."""
     try:
         data = json.loads(text)
     except ValueError:
-        raise HitError("Hitcount-filen er ikke gyldig JSON fra /api/v2/monitor/firewall/policy.")
+        raise HitError("The hit count file is not valid JSON from /api/v2/monitor/firewall/policy.")
     blocks = data if isinstance(data, list) else [data]
     out = {}
     for b in blocks:
@@ -37,12 +37,12 @@ def parse_hits(text):
             if pid == "0":
                 continue  # implicit deny
             hits = int(r.get("hit_count") or 0)
-            # v6-trafik tælles separat i ældre versioner
+            # IPv6 traffic is counted separately in older versions
             hits += int(r.get("hit_count6") or 0) if "hit_count6" in r else 0
             d[pid] = {"hits": hits, "bytes": int(r.get("bytes") or 0),
                       "last_used": int(r.get("last_used") or 0) or None}
     if not any(out.values()):
-        raise HitError("Fandt ingen regler i hitcount-filen.")
+        raise HitError("No policies found in the hit count file.")
     return out
 
 
@@ -65,21 +65,22 @@ def check_hits(ctxs, hits, days=90, now=None):
                 stale.append((p, r))
         if zero:
             out.append(Finding(
-                "FW-015", "medium", "Objekter og oprydning", f"{len(zero)} regler er aldrig blevet ramt",
-                "FortiGates egne tællere viser 0 hits på reglerne. Bemærk: tællerne nulstilles ved genstart, "
-                "så vurdér ud fra enhedens uptime.",
-                "Regler, der ikke bruges, er unødig angrebsflade. Ofte er de rester fra gamle projekter.",
-                "Deaktivér reglerne i en periode (fx 30 dage). Kommer der ingen klager, så slet dem.",
-                ["a", "f", "i"], "Regel-review: ubrugte regler", [pol_label(p) for p in zero],
+                "FW-015", "medium", "Objects and housekeeping", f"{len(zero)} policies have never been hit",
+                "The FortiGate's own counters show 0 hits on the policies. Note: the counters reset at reboot, "
+                "so judge this against the device uptime.",
+                "Policies that are not used are unnecessary attack surface. Often they are leftovers from old "
+                "projects.",
+                "Disable the policies for a period (e.g. 30 days). If nobody complains, delete them.",
+                ["a", "f", "i"], "Rule review: unused policies", [pol_label(p) for p in zero],
                 "\n".join(wrap(ctx, edit_block("firewall policy", p.name, ["set status disable"])) for p in zero),
                 "optional", ctx, ",".join(p.name for p in zero)))
         if stale:
             out.append(Finding(
-                "FW-016", "low", "Objekter og oprydning", f"{len(stale)} regler ikke brugt i over {days} dage",
-                f"Reglerne har ikke haft trafik i mere end {days} dage.",
-                "Sandsynligvis forældede regler.", "Bekræft med ejeren og deaktivér eller slet.",
-                ["a", "i"], "Regel-review: forældede regler",
-                [f"{pol_label(p)} (sidst {datetime.date.fromtimestamp(r['last_used']).isoformat()})"
+                "FW-016", "low", "Objects and housekeeping", f"{len(stale)} policies not used for over {days} days",
+                f"The policies have had no traffic for more than {days} days.",
+                "Probably stale policies.", "Confirm with the owner and disable or delete.",
+                ["a", "i"], "Rule review: stale policies",
+                [f"{pol_label(p)} (last {datetime.date.fromtimestamp(r['last_used']).isoformat()})"
                  for p, r in stale],
                 "\n".join(wrap(ctx, edit_block("firewall policy", p.name, ["set status disable"]))
                           for p, _ in stale), "optional", ctx, ",".join(p.name for p, _ in stale)))
