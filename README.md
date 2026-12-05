@@ -79,6 +79,10 @@ Log in with either:
 
 The login or token is only sent to the FortiGate, never to fwaudit.
 
+The REST API uses the same port as the web GUI. If the GUI runs on another port than 443 (e.g. 8443), the
+collector finds it by itself; you can also give it as `192.168.1.1:8443`. The interface you connect to must
+allow `https` (`set allowaccess ... https`).
+
 | OS | File | How to run |
 |----|------|------------|
 | Windows | `fwaudit-collect.cmd` | Double-click and answer the questions. If SmartScreen warns: *More info* → *Run anyway*. Uses the PowerShell built into Windows (5.1 or 7) and is not blocked by the execution policy. |

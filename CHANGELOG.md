@@ -5,6 +5,13 @@ and versions follow [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+## [1.2.2] - 2026-12-05
+
+### Fixed
+- The collectors could not connect to FortiGates whose web GUI runs on another port than 443 (admin-sport),
+  e.g. 8443. When no port is given and 443 does not answer, they now find the port themselves: from the redirect
+  on port 80, otherwise by trying 8443, 4443 and 10443. Connection errors now point at the port and allowaccess.
+
 ## [1.2.1] - 2026-12-05
 
 ### Added

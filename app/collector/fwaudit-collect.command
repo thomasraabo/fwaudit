@@ -73,6 +73,25 @@ chmod 700 "$WORK"
 JAR="$WORK/cookies"; : > "$JAR"; chmod 600 "$JAR"
 K=""; [ "$INSECURE" = 1 ] && K="-k"
 
+# Many FortiGates run the web GUI (and the REST API) on another port than 443 (admin-sport).
+# If no port was given and 443 does not answer, find it: port 80 usually redirects to the right one.
+case "$HOST_" in
+  *:[0-9]*) ;;
+  *)
+    if ! curl -s -k --connect-timeout 3 --max-time 6 -o /dev/null "https://$HOST_/"; then
+      FOUND=$(curl -s --connect-timeout 3 --max-time 6 -o /dev/null -w '%{redirect_url}' "http://$HOST_/" \
+              | sed -n 's#^https://[^/:]*:\([0-9][0-9]*\).*#\1#p')
+      if [ -z "$FOUND" ]; then
+        for p in 8443 4443 10443; do
+          if curl -s -k --connect-timeout 3 --max-time 6 -o /dev/null "https://$HOST_:$p/"; then FOUND=$p; break; fi
+        done
+      fi
+      [ -z "$FOUND" ] && fail "Could not reach $HOST_ on port 443, 8443, 4443 or 10443. Check that https is allowed on the interface you connect to (set allowaccess), or give the port: $HOST_:<port>"
+      echo "Port 443 does not answer. Using the web GUI port $FOUND."
+      HOST_="$HOST_:$FOUND"
+    fi ;;
+esac
+
 # Secrets go in files, so they never show up in the process list
 if [ -n "$FGT_USER" ]; then
   echo "Logging in to $HOST_ as $FGT_USER ..."

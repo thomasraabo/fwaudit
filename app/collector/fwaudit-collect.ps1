@@ -95,6 +95,38 @@ public static class FwauditTrustAll {
         [FwauditTrustAll]::Enable()
     }
 }
+function Test-Port([string]$h, [int]$port) {
+    $c = New-Object Net.Sockets.TcpClient
+    try {
+        $r = $c.BeginConnect($h, $port, $null, $null)
+        return ($r.AsyncWaitHandle.WaitOne(3000) -and $c.Connected)
+    } catch { return $false } finally { $c.Close() }
+}
+
+# Many FortiGates run the web GUI (and the REST API) on another port than 443 (admin-sport).
+# If no port was given and 443 does not answer, find it: port 80 usually redirects to the right one.
+if ($FgtHost -notmatch ':\d+$' -and -not (Test-Port $FgtHost 443)) {
+    $found = $null
+    try {
+        $rq = [Net.HttpWebRequest]::Create("http://$FgtHost/")
+        $rq.AllowAutoRedirect = $false
+        $rq.Timeout = 5000
+        $rs = $rq.GetResponse()
+        $loc = $rs.Headers["Location"]
+        $rs.Close()
+    } catch {
+        $loc = $null
+        if ($_.Exception.InnerException.Response) { $loc = $_.Exception.InnerException.Response.Headers["Location"] }
+    }
+    if ($loc -match '^https://[^/:]+:(\d+)') { $found = [int]$Matches[1] }
+    if (-not $found) { foreach ($p in 8443, 4443, 10443) { if (Test-Port $FgtHost $p) { $found = $p; break } } }
+    if (-not $found) {
+        Stop-Collector "Could not reach $FgtHost on port 443, 8443, 4443 or 10443. Check that https is allowed on the interface you connect to (set allowaccess), or give the port: ${FgtHost}:<port>"
+    }
+    Write-Host "Port 443 does not answer. Using the web GUI port $found." -ForegroundColor Yellow
+    $FgtHost = "${FgtHost}:$found"
+}
+
 $extra = @{ UseBasicParsing = $true }
 if ($isPs7 -and $Insecure) { $extra.SkipCertificateCheck = $true }
 $auth = @{}
@@ -127,7 +159,7 @@ function Get-Fgt([string]$path, [string]$method = "GET", [string]$body = $null, 
         if ($m -match "trust relationship|certificate|SSL") {
             Stop-Collector "The certificate could not be verified. Run again and answer y to the self-signed question (or use -Insecure)."
         }
-        Stop-Collector "Could not connect to ${FgtHost}: $m"
+        Stop-Collector "Could not connect to ${FgtHost}: $m. Check the web GUI port (give it as host:port) and that https is allowed on the interface."
     }
 }
 
@@ -142,7 +174,7 @@ function Connect-Fgt {
         if ($m -match "trust relationship|certificate|SSL") {
             Stop-Collector "The certificate could not be verified. Run again and answer y to the self-signed question (or use -Insecure)."
         }
-        Stop-Collector "Could not log in to ${FgtHost}: $m"
+        Stop-Collector "Could not log in to ${FgtHost}: $m. Check the web GUI port (give it as host:port) and that https is allowed on the interface."
     }
     $answer = "$($r.Content)".Trim()
     $csrf = $script:ws.Cookies.GetCookies("https://$FgtHost") | Where-Object { $_.Name -like "ccsrftoken*" } | Select-Object -First 1

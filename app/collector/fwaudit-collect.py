@@ -20,9 +20,12 @@ Windows (.cmd) or macOS (.command) collector instead, which need no Python at al
 import argparse
 import datetime
 import getpass
+import http.client
 import http.cookiejar
 import json
 import os
+import re
+import socket
 import ssl
 import sys
 import urllib.error
@@ -31,6 +34,38 @@ import urllib.request
 import uuid
 
 DEFAULT_SERVER = "https://fwaudit.kloevevej46.dk"
+
+
+def _port_open(host, port):
+    try:
+        socket.create_connection((host, port), timeout=3).close()
+        return True
+    except OSError:
+        return False
+
+
+def find_port(host):
+    """Many FortiGates run the web GUI (and the REST API) on another port than 443 (admin-sport).
+    If no port was given and 443 does not answer, find it: port 80 usually redirects to the right one."""
+    if re.search(r":\d+$", host) or _port_open(host, 443):
+        return host
+    found = None
+    try:
+        c = http.client.HTTPConnection(host, 80, timeout=5)
+        c.request("GET", "/")
+        loc = c.getresponse().getheader("Location") or ""
+        c.close()
+        m = re.match(r"https://[^/:]+:(\d+)", loc)
+        found = int(m.group(1)) if m else None
+    except OSError:
+        pass
+    if not found:
+        found = next((p for p in (8443, 4443, 10443) if _port_open(host, p)), None)
+    if not found:
+        sys.exit(f"Could not reach {host} on port 443, 8443, 4443 or 10443. Check that https is allowed on the "
+                 f"interface you connect to (set allowaccess), or give the port: {host}:<port>")
+    print(f"Port 443 does not answer. Using the web GUI port {found}.")
+    return f"{host}:{found}"
 
 
 class Fgt:
@@ -145,6 +180,7 @@ def main():
     if a.insecure:
         ctx.check_hostname = False
         ctx.verify_mode = ssl.CERT_NONE
+    a.host = find_port(a.host)
     token = os.environ.get("FGT_TOKEN")
     if a.user:
         fgt = Fgt(a.host, ctx)
