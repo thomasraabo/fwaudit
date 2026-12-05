@@ -1,0 +1,37 @@
+{% set rt = a.runtime %}
+<h3>Live status from the FortiGate{% if rt.collected %} <span class="muted small">({{ rt.collected }})</span>{% endif %}</h3>
+<div class="grid2">
+  <div>
+  {% if rt.aps is not none %}
+    {% set online = rt.aps|selectattr('online')|list|length %}
+    <p class="small"><b>FortiAPs:</b> {{ online }} of {{ rt.aps|length }} online ·
+      {{ rt.aps|sum(attribute='clients') }} clients</p>
+    {% if rt.aps %}
+    <table class="tbl small"><thead><tr><th>AP</th><th>Status</th><th>Firmware</th><th>Radios (band · channel · load · clients)</th></tr></thead><tbody>
+    {% for ap in rt.aps[:40] %}<tr><td>{{ ap.name }}{% if ap.model %} <span class="muted">{{ ap.model }}</span>{% endif %}</td>
+      <td>{% if ap.online %}<span class="ok">online</span>{% else %}<span class="bad">{{ ap.status }}</span>{% endif %}</td>
+      <td>{{ ap.firmware or '-' }}</td>
+      <td>{% for r in ap.radios %}{{ r.band or '?' }} · ch {{ r.channel or '?' }}{% if r.util is not none %} · {{ r.util|round|int }} %{% endif %} · {{ r.clients }}{% if not loop.last %}<br>{% endif %}{% endfor %}</td></tr>{% endfor %}
+    </tbody></table>
+    {% endif %}
+  {% endif %}
+  {% if rt.switches is not none %}
+    <p class="small"><b>FortiSwitches:</b> {{ rt.switches|selectattr('online')|list|length }} of {{ rt.switches|length }} online
+      {% for s in rt.switches if not s.online %}· <span class="bad">{{ s.name }} ({{ s.status }})</span> {% endfor %}</p>
+  {% endif %}
+  </div>
+  <div>
+  {% if rt.clients %}
+    {% set c = rt.clients %}
+    <p class="small"><b>Wi-Fi clients:</b> {{ c.total }}{% if c.with_signal %} · {{ c.weak }} with weak signal (below -75 dBm){% endif %}</p>
+    <p class="small">By band: {% for b, n in c.by_band|dictsort %}{{ b }} {{ n }}{% if not loop.last %} · {% endif %}{% else %}-{% endfor %}</p>
+    <p class="small">By SSID: {% for s, n in c.by_ssid|dictsort %}{{ s }} {{ n }}{% if not loop.last %} · {% endif %}{% endfor %}</p>
+  {% endif %}
+  {% if rt.rogues is not none %}
+    {% set unknown = rt.rogues|rejectattr('status', 'in', ['accepted', 'suppressed'])|list %}
+    <p class="small"><b>Other access points heard:</b> {{ rt.rogues|length }} ({{ unknown|length }} not classified as accepted)
+      {% set wired = unknown|selectattr('on_wire')|list %}{% if wired %} · <span class="bad">{{ wired|length }} on your wired network</span>{% endif %}</p>
+  {% endif %}
+  <p class="hint">Client MAC addresses, IP addresses, host names and user names are not stored or shown.</p>
+  </div>
+</div>

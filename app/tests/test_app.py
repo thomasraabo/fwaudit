@@ -157,6 +157,25 @@ def test_status_and_notes_flow_into_report(c):
     assert "Accepted risk" in csvt
 
 
+def test_branch_with_live_data_report(c):
+    conf = open(os.path.join(HERE, "..", "samples", "sample-branch.conf"), "rb").read()
+    live = open(os.path.join(HERE, "..", "samples", "sample-runtime.json"), "rb").read()
+    r = c.post("/upload", data={"config": (io.BytesIO(conf), "b.conf"), "runtime": (io.BytesIO(live), "rt.json"),
+                                "customer": "Branch"}, content_type="multipart/form-data")
+    assert r.status_code == 302
+    rid = r.headers["Location"].rsplit("/", 1)[-1]
+    t = c.get(f"/r/{rid}").text
+    for s in ("Live status from the FortiGate", "1 of 2 online", "Wi-Fi", "FortiSwitch", "SD-WAN, VPN overlay",
+              "ACME-Guest", "Everything in the configuration", "evil twin"):
+        assert s in t, s
+    assert "laptop-jens" not in t and "aa:bb:cc" not in t
+    e = c.post(f"/r/{rid}/export/report", data={"sel": []}).get_data(as_text=True)
+    assert "Live status from the FortiGate" in e
+    bad = c.post("/upload", data={"config": (io.BytesIO(conf), "b.conf"), "runtime": (io.BytesIO(b"x"), "rt.json")},
+                 content_type="multipart/form-data")
+    assert bad.status_code == 400 and "live data" in bad.text
+
+
 def test_compare_upload(c):
     rid = upload(c, previous=(io.BytesIO(SAMPLE), "old.conf"))
     assert "Since the last audit" in c.get(f"/r/{rid}").text

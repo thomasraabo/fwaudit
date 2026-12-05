@@ -55,10 +55,21 @@ class Namer:
         return s
 
 
+def _anon_sdwan(sd, nm, ipm):
+    if not sd:
+        return None
+    return {"members": [{"interface": nm(m["interface"] or "", "if"), "zone": nm(m["zone"] or "", "zone"),
+                         "gateway": ipm.text(m["gateway"] or "")} for m in sd["members"]],
+            "health_checks": [{"name": nm(h["name"], "hc"), "targets": len(h["servers"]), "protocol": h["protocol"],
+                               "members": h["members"], "slas": h["slas"]} for h in sd["health_checks"]],
+            "rules": [{"mode": r["mode"]} for r in sd["rules"]]}
+
+
 def build_context(audit, strict=False):
     ipm = IpMapper()
     nm = Namer(strict)
     people = Namer(True)  # user and admin names are personal data and are never sent
+    ssid_codes = Namer(True)  # SSIDs often contain the company name, so they are always replaced
     ov = audit.overview
     ctx_out = {
         "device": {"model": ov["model"], "fortios": ov["version"], "build": ov["build"], "ha": ov["ha"],
@@ -101,12 +112,43 @@ def build_context(audit, strict=False):
                       for t in v["ipsec"]],
             "security_profiles": v["profiles"], "addresses": addr, "address_groups": grps, "vips": vips,
             "policies_in_order": rows,
+            "sdwan": _anon_sdwan(v.get("sdwan_detail"), nm, ipm),
+            "advpn": [{"name": nm(t["name"], "vpn"), "role": t["role"]} for t in v.get("advpn") or []],
+            "bgp": v.get("bgp"),
+            "wifi": None if not v.get("wifi") else {
+                "aps": v["wifi"]["aps"],
+                "ssids": [{"name": ssid_codes(s["ssid"], "ssid"), "interface": nm(s["name"], "if"),
+                           "security": s["security"], "guest": s["guest"], "vlan": s["vlan"],
+                           "local_bridging": s["local_bridging"], "hidden": not s["broadcast"]}
+                          for s in v["wifi"]["ssids"]]},
+            "switches": None if not v.get("switches") else {
+                "count": len(v["switches"]), "ports": sum(s["ports"] for s in v["switches"])},
         })
+    ctx_out["config_sections"] = [f"{i['section']}={i['entries']}" for i in ov.get("inventory", [])][:400]
+    rt = getattr(audit, "runtime", None)
+    if rt:
+        aps = rt.get("aps") or []
+        ctx_out["live"] = {
+            "aps_total": len(aps), "aps_online": sum(1 for a in aps if a["online"]),
+            "ap_firmware": sorted({a["firmware"] for a in aps if a["firmware"]}),
+            "radios": [{"band": r["band"], "channel": r["channel"], "util": r["util"], "clients": r["clients"],
+                        "noise": r["noise"]} for a in aps for r in a["radios"]][:200],
+            "clients": None if not rt.get("clients") else {
+                k: rt["clients"][k] for k in ("total", "by_band", "weak", "with_signal", "low_snr")},
+            "rogue_aps": None if rt.get("rogues") is None else {
+                "total": len(rt["rogues"]),
+                "unclassified": sum(1 for r in rt["rogues"] if r["status"] not in ("accepted", "suppressed")),
+                "on_wire": sum(1 for r in rt["rogues"] if r["on_wire"])},
+            "switches": None if rt.get("switches") is None else {
+                "total": len(rt["switches"]), "online": sum(1 for s in rt["switches"] if s["online"])},
+        }
     def t(s):
         s = nm.text(ipm.text(s))
         return re.sub(r" «[^»]*»", "", s) if strict else s  # policy names
     findings = [{"id": f.check, "severity": f.severity, "title": t(f.title),
-                 "objects": [people(o, "user") if f.check in PERSON_CHECKS else t(o) for o in f.objects[:15]]}
+                 "objects": [people(o, "user") if f.check in PERSON_CHECKS
+                             else ssid_codes(o, "ssid") if f.check.startswith(("WIFI", "WRT"))
+                             else t(o) for o in f.objects[:15]]}
                 for f in audit.findings]
     return ctx_out, findings
 
@@ -133,7 +175,10 @@ def prompt(ctx, findings):
         "Here is an anonymised overview of a FortiGate configuration and the findings our rule engine has "
         "already produced. The policies are listed in evaluation order.\n\n" + body + "\n\n"
         "Task:\n"
-        "1. Understand the architecture: zones, segmentation, published services, VPN, administration.\n"
+        "1. Understand the architecture: zones, segmentation, published services, VPN and ADVPN overlay, SD-WAN "
+        "and routing, Wi-Fi (SSIDs, guest separation, AP management), FortiSwitch access layer, administration. "
+        "If 'live' data is present, use it too (AP status, channels and load, clients, rogue APs, switch status). "
+        "'config_sections' lists every section in the configuration.\n"
         "2. Find improvements the rule engine has NOT found (e.g. missing segmentation between internal "
         "networks, policies that can be consolidated, server networks with free internet access, missing "
         "local-in policy, missing geo-blocking of published services, SD-WAN, ZTNA opportunities). Do not "

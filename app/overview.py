@@ -1,7 +1,8 @@
 """Overview of the configuration: what kind of device it is, and how it is built."""
 import ipaddress
 
-from checks import PROFILE_KEYS, dstaddr, enabled, is_accept, policies, svc, wan_interfaces
+from checks import (PROFILE_KEYS, advpn_role, dstaddr, enabled, is_accept, is_guest, managed_switches, policies,
+                    sdwan_block, ssids, svc, wan_interfaces)
 
 
 def _cidr(vals):
@@ -78,6 +79,8 @@ def build(root, header, info, ctxs):
                           (c.cfg("system sdwan") or c.cfg("system virtual-wan-link")).get("status") == "enable"),
             "local_users": len(c.cfg_edits("user local")),
             "local_in": len(c.cfg_edits("firewall local-in-policy")),
+            "sdwan_detail": _sdwan(c), "advpn": [{"name": e.name, "role": advpn_role(e)} for e in p1 if advpn_role(e)],
+            "bgp": _bgp(c), "wifi": _wifi(c), "switches": _switches(c),
         })
     adm = glob.config("system admin")
     ov["admins"] = len(adm.edits()) if adm else 0
@@ -90,7 +93,71 @@ def build(root, header, info, ctxs):
             if b is not None and b.get("status") == "enable" and label not in logs:
                 logs.append(label)
     ov["logging"] = logs
+    ov["inventory"] = inventory(root, ctxs)
     return ov
+
+
+def _sdwan(c):
+    sd, _ = sdwan_block(c)
+    if sd is None:
+        return None
+    sub = lambda n: sd.config(n).edits() if sd.config(n) else []  # noqa: E731
+    return {"members": [{"id": m.name, "interface": m.get("interface"), "zone": m.get("zone", "virtual-wan-link"),
+                         "gateway": m.get("gateway")} for m in sub("members")],
+            "health_checks": [{"name": h.name, "servers": h.getall("server"), "protocol": h.get("protocol", "ping"),
+                               "members": h.getall("members") or ["0"], "slas": len(h.config("sla").edits())
+                               if h.config("sla") else 0} for h in sub("health-check")],
+            "rules": [{"id": r.name, "name": r.get("name", ""), "mode": r.get("mode", "manual")} for r in sub("service")],
+            "zones": [z.name for z in sub("zone")]}
+
+
+def _bgp(c):
+    b = c.cfg("router bgp")
+    if b is None or b.get("as") in (None, "0"):
+        return None
+    cnt = lambda n: len(b.config(n).edits()) if b.config(n) else 0  # noqa: E731
+    return {"as": b.get("as"), "router_id": b.get("router-id"), "neighbors": cnt("neighbor"),
+            "neighbor_groups": cnt("neighbor-group"), "neighbor_ranges": cnt("neighbor-range"),
+            "networks": cnt("network")}
+
+
+def _wifi(c):
+    vaps = ssids(c)
+    if not vaps:
+        return None
+    return {"ssids": [{"name": v.name, "ssid": v.get("ssid", v.name), "security": v.get("security", "wpa2-only-personal"),
+                       "guest": is_guest(v), "vlan": v.get("vlanid"), "local_bridging": v.get("local-bridging") == "enable",
+                       "broadcast": v.get("broadcast-ssid", "enable") == "enable"} for v in vaps],
+            "aps": len(c.cfg_edits("wireless-controller wtp")),
+            "ap_profiles": [p.name for p in c.cfg_edits("wireless-controller wtp-profile")]}
+
+
+def _switches(c):
+    sws = managed_switches(c)
+    if not sws:
+        return None
+    return [{"name": s.name, "ports": len(s.config("ports").edits()) if s.config("ports") else 0,
+             "profile": s.get("switch-profile", "default")} for s in sws]
+
+
+def inventory(root, ctxs):
+    """Every configuration section in the file with its number of entries, so nothing is invisible."""
+    seen = {}
+
+    def add(block, scope):
+        for b in block.blocks():
+            if b.kind != "config" or b.name in ("vdom", "global"):
+                continue
+            n = len(b.edits())
+            key = (b.name, scope)
+            seen[key] = seen.get(key, 0) + (n or 0)
+    if ctxs and ctxs[0].multi:
+        add(ctxs[0].glob, "global")
+        for c in ctxs:
+            add(c.vdom, c.name)
+    else:
+        add(root, "")
+    return [{"section": k[0], "scope": k[1], "entries": v} for k, v in sorted(seen.items())]
 
 
 def policy_table(ctx, R=None, limit=400):

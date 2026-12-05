@@ -17,13 +17,14 @@ from flask import (Flask, Response, abort, g, jsonify, redirect, render_template
 
 import ai
 import remediate
+import runtime
 from brand import BRAND
 from audit import Audit, compare
 from fortiparse import ParseError
 from hitcounts import HitError, parse_hits
 from nis2 import AREAS, SEV_LABEL, SEVERITIES
 
-VERSION = "1.3.0"
+VERSION = "1.4.0"
 STORE_TTL = int(os.environ.get("STORE_TTL", "3600"))
 MAX_UPLOAD = 15 * 1024 * 1024
 DATA_DIR = os.environ.get("DATA_DIR", "/data")
@@ -185,7 +186,11 @@ def do_upload():
     htext, _ = _read("hits")
     if htext:
         hits = parse_hits(htext)
-    a = Audit(text, name, hits)
+    live = None
+    rtext, _ = _read("runtime")
+    if rtext:
+        live = runtime.parse(rtext)
+    a = Audit(text, name, hits, live)
     cmp_ = None
     ptext, pname = _read("previous")
     if ptext:

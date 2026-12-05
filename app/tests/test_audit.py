@@ -425,6 +425,92 @@ def test_ai_daily_limit_stops_at_once(a):
     assert len(seen) == 1 and "daily limit" in str(e.value)
 
 
+# ---------- branch: SD-WAN, ADVPN, BGP, Wi-Fi, FortiSwitch and live data ----------
+
+import runtime  # noqa: E402
+
+BRANCH = open(os.path.join(os.path.dirname(__file__), "..", "samples", "sample-branch.conf")).read()
+LIVE = open(os.path.join(os.path.dirname(__file__), "..", "samples", "sample-runtime.json")).read()
+
+
+@pytest.fixture(scope="module")
+def br():
+    return Audit(BRANCH, "branch.conf", None, runtime.parse(LIVE))
+
+
+def test_branch_features(br):
+    assert {"sdwan", "advpn", "bgp", "wifi", "switch", "wifi_live", "switch_live"} <= br.features
+    st = {r["id"]: r for r in br.results}
+    assert st["FW-015"]["status"] == "skip" and st["SDW-001"]["status"] == "pass"
+
+
+@pytest.mark.parametrize("cid", [
+    "SDW-002", "SDW-003", "SDW-004", "SDW-005", "ADV-002", "RTG-001", "RTG-002",
+    "WIFI-002", "WIFI-003", "WIFI-004", "WIFI-005", "WIFI-006", "WIFI-007", "WIFI-009", "WIFI-010", "WIFI-011",
+    "WIFI-012", "SW-001", "SW-002", "SW-003", "SW-004", "SW-005", "SW-006",
+    "WRT-001", "WRT-002", "WRT-003", "WRT-004", "WRT-005", "WRT-006", "WRT-007", "WRT-008", "WRT-009", "WRT-010",
+    "SWR-001"])
+def test_branch_finding(br, cid):
+    assert by(br, cid), cid
+
+
+def test_branch_details(br):
+    assert "HUB1" in by(br, "SDW-002")[0].objects  # the overlay member has no health check
+    assert by(br, "WIFI-006")[0].severity == "high" and "#3" in by(br, "WIFI-006")[0].objects[0]
+    assert "ACME-Corp" in by(br, "WRT-003")[0].objects[0]  # evil twin of our own SSID
+    assert not any("Neighbour" in o for f in br.findings for o in f.objects)  # accepted APs are ignored
+    assert [o for o in by(br, "SW-003")[0].objects] == ["S124FTF000000001/port4"]
+    assert "port23" not in " ".join(by(br, "SW-002")[0].objects)  # trunks are not access ports
+    assert "port24" not in " ".join(by(br, "SW-002")[0].objects)  # FortiLink uplink neither
+    assert by(br, "WIFI-005")[0].fix_mode == "auto"
+    assert not by(br, "VPN-003") and not by(br, "ADV-001")  # spoke tunnel, not a dial-up hub
+
+
+def test_branch_overview(br):
+    v = br.overview["vdom"][0]
+    assert [m["interface"] for m in v["sdwan_detail"]["members"]] == ["wan1", "wan2", "HUB1"]
+    assert v["advpn"] == [{"name": "HUB1", "role": "spoke"}] and v["bgp"]["as"] == "65010"
+    assert {s["ssid"] for s in v["wifi"]["ssids"]} == {"ACME-Corp", "ACME-Guest", "ACME-Scanners"}
+    assert v["switches"][0]["ports"] == 6
+    secs = {i["section"] for i in br.overview["inventory"]}
+    assert {"system sdwan", "router bgp", "wireless-controller vap", "switch-controller managed-switch"} <= secs
+
+
+def test_runtime_drops_personal_data():
+    rt = runtime.parse(LIVE)
+    blob = json.dumps(rt)
+    for secret in ("aa:bb:cc", "laptop-jens", "10.10.30.11", "jens"):
+        assert secret not in blob, secret
+    assert rt["clients"]["total"] == 10 and rt["clients"]["weak"] == 3
+    assert rt["clients"]["by_band"] == {"2.4 GHz": 7, "5 GHz": 3}
+
+
+def test_runtime_rejects_garbage():
+    with pytest.raises(ValueError):
+        runtime.parse("not json")
+    with pytest.raises(ValueError):
+        runtime.parse("[1, 2]")
+    # a FortiGate without APs or switches: no live data, no error
+    assert runtime.parse('{"something": 1}') is None
+    assert runtime.parse('{"wifi_managed_ap": {"results": []}, "wifi_client": {"results": []}, '
+                         '"wifi_rogue_ap": {"results": []}, "switch_status": {"results": []}}') is None
+
+
+def test_ai_context_hides_ssids_and_has_new_areas(br):
+    ctx, findings = ai.build_context(br)
+    blob = json.dumps([ctx, findings])
+    assert "ACME" not in blob  # SSIDs often contain the company name
+    v = ctx["vdoms"][0]
+    assert v["sdwan"] and v["advpn"] and v["bgp"] and v["wifi"]["ssids"] and ctx["live"]["aps_total"] == 2
+    assert any(s.startswith("system sdwan=") for s in ctx["config_sections"])
+
+
+def test_wifi_and_switch_not_in_use_on_plain_config(a):
+    st = {r["id"]: r for r in a.results}
+    assert st["WIFI-001"]["status"] == "skip" and st["WIFI-001"]["note"] == "no managed Wi-Fi"
+    assert st["SW-001"]["note"] == "no managed FortiSwitch" and st["WRT-001"]["note"].startswith("needs live data")
+
+
 RAMBLING = (
     "The firewall provides basic connectivity but lacks fundamental security controls. Critical services like SSH "
     "are published directly to the internet. Immediate action is needed to enable SSL inspection and enforce MFA. "

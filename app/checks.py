@@ -11,8 +11,8 @@ import re
 from objects import Resolver
 from fortiparse import quote
 
-CATEGORIES = ["Rule base", "Administration", "VPN and remote access", "Logging and monitoring",
-              "Security profiles", "System and firmware", "Objects and housekeeping"]
+CATEGORIES = ["Rule base", "Administration", "VPN and remote access", "Wi-Fi", "Switching", "SD-WAN and routing",
+              "Logging and monitoring", "Security profiles", "System and firmware", "Objects and housekeeping"]
 
 
 class Finding:
@@ -664,14 +664,14 @@ def check_vpn(ctx):
                 "IKEv1 is outdated. Aggressive mode makes it possible to crack the pre-shared key offline.",
                 "Switch to IKEv2 together with the peer.", ["h"], "VPN: IKEv2", [e.name],
                 wrap(ctx, edit_block(p1_path[e.name], e.name, ["set ike-version 2"])), "optional", ctx, e.name))
-        if e.get("type", "static") == "dynamic" and e.get("authmethod", "psk") == "psk":
+        if e.get("type", "static") == "dynamic" and e.get("authmethod", "psk") == "psk" and not is_advpn(e):
             out.append(Finding(
                 "VPN-003", "medium", "VPN and remote access", f"Dial-up VPN {e.name} uses a pre-shared key (PSK)",
                 "Remote users are authenticated with a shared key.",
                 "A single leaked client config reveals the key for everyone.",
                 "Use certificates or EAP with user authentication and MFA.", ["j", "h"], "VPN: user authentication",
                 [e.name], "", "manual", ctx, e.name))
-        if e.get("dpd", "on-demand") == "disable":
+        if e.get("dpd", "on-demand") == "disable" and not is_advpn(e):
             out.append(Finding(
                 "VPN-004", "low", "VPN and remote access", f"Dead peer detection is disabled on {e.name}",
                 "dpd is disable.", "Peer failures are detected late, and failover works poorly.",
@@ -731,6 +731,474 @@ def check_vpn(ctx):
             "Assign FortiToken or use SAML/RADIUS with MFA. Remove local users that are not in use.",
             ["j", "i"], "Remote access: MFA", [u.name for u in users], "", "manual", ctx,
             ",".join(u.name for u in users)))
+    return out
+
+
+# ---------- SD-WAN ----------
+
+def sdwan_block(ctx):
+    """'config system sdwan' (FortiOS 6.4+) or 'config system virtual-wan-link' (older), when enabled."""
+    sd = ctx.cfg("system sdwan") or ctx.cfg("system virtual-wan-link")
+    if sd is None or sd.get("status", "disable") != "enable":
+        return None, None
+    path = "system sdwan" if ctx.cfg("system sdwan") is not None else "system virtual-wan-link"
+    return sd, path
+
+
+def _sub(block, name):
+    b = block.config(name)
+    return b.edits() if b else []
+
+
+def check_sdwan(ctx):
+    out = []
+    sd, path = sdwan_block(ctx)
+    if sd is None:
+        return out
+    members = _sub(sd, "members")
+    member_ids = {m.name for m in members}
+    label = {m.name: m.get("interface") or m.name for m in members}
+    hcs = _sub(sd, "health-check")
+    rules = _sub(sd, "service")
+    if not hcs:
+        out.append(Finding(
+            "SDW-001", "medium", "SD-WAN and routing", "SD-WAN has no performance SLA health checks",
+            f"SD-WAN is enabled with {len(members)} members but no health checks.",
+            "Without health checks the FortiGate only notices a dead link when the interface goes down. A link "
+            "that is up but broken or degraded upstream keeps receiving traffic, so failover does not happen.",
+            "Create at least one health check (e.g. ping or HTTP to two reliable targets) for all members, with "
+            "SLA targets for latency, jitter and packet loss.", ["c"], "SD-WAN: performance SLA",
+            [label[m] for m in sorted(member_ids)],
+            "# Example (adjust targets and thresholds):\n# " + wrap(ctx, (
+                f"config {path}\n    config health-check\n        edit \"Internet\"\n"
+                "            set server \"1.1.1.1\" \"8.8.8.8\"\n            set protocol ping\n"
+                "            set members 0\n            config sla\n                edit 1\n"
+                "                    set latency-threshold 150\n                    set jitter-threshold 30\n"
+                "                    set packetloss-threshold 2\n                next\n            end\n"
+                "        next\n    end\nend")).replace("\n", "\n# "), "manual", ctx, "sdw-nohc"))
+    else:
+        monitored = set()
+        for h in hcs:
+            ms = h.getall("members")
+            monitored |= member_ids if (not ms or "0" in ms) else set(ms)
+        unmon = sorted(member_ids - monitored)
+        if unmon:
+            out.append(Finding(
+                "SDW-002", "medium", "SD-WAN and routing", f"{len(unmon)} SD-WAN members are not monitored",
+                "These members are not part of any health check: " + ", ".join(label[m] for m in unmon) + ".",
+                "The FortiGate cannot measure the quality of these links, so SD-WAN rules cannot move traffic away "
+                "from them when they degrade.",
+                "Add the members to a health check (or use 'set members 0' for all members).", ["c"],
+                "SD-WAN: monitor every member", [label[m] for m in unmon], "", "manual", ctx, "sdw-unmon"))
+        no_sla = [h.name for h in hcs if not _sub(h, "sla")]
+        if no_sla:
+            out.append(Finding(
+                "SDW-003", "low", "SD-WAN and routing", f"{len(no_sla)} health checks have no SLA targets",
+                "The health checks measure the links but define no SLA (latency, jitter, packet loss).",
+                "SD-WAN rules in SLA mode need SLA targets to decide when a link is good enough. Without them, "
+                "steering on quality does not work.",
+                "Add an SLA with thresholds that fit the applications (e.g. voice: latency 150 ms, jitter 30 ms, "
+                "loss 1-2 %).", ["c"], "SD-WAN: SLA targets", no_sla, "", "manual", ctx, "sdw-nosla"))
+        single = [h.name for h in hcs if len(h.getall("server")) == 1]
+        if single:
+            out.append(Finding(
+                "SDW-004", "low", "SD-WAN and routing", f"{len(single)} health checks probe only one target",
+                "Each of these health checks uses a single probe server.",
+                "If that one target is down or blocks probes, a healthy link is marked as dead and traffic fails "
+                "over for no reason.",
+                "Use two independent probe targets per health check.", ["c"], "SD-WAN: redundant probe targets",
+                single, "", "manual", ctx, "sdw-single"))
+    if len(members) == 1:
+        out.append(Finding(
+            "SDW-006", "info", "SD-WAN and routing", "SD-WAN has only one member",
+            f"SD-WAN is enabled with a single member ({label[next(iter(member_ids))]}).",
+            "There is no second link to fail over to. That can be fine, but should be a conscious decision in the "
+            "continuity plan.", "Consider a second internet connection or LTE backup for critical sites.", ["c"],
+            "Business continuity: redundant links", [], "", "manual", ctx, "sdw-one"))
+    elif len(members) > 1 and not rules:
+        out.append(Finding(
+            "SDW-005", "low", "SD-WAN and routing", "SD-WAN has no rules",
+            f"SD-WAN has {len(members)} members but no SD-WAN rules; all traffic follows the implicit rule.",
+            "Business-critical traffic (voice, video, SaaS) is not steered to the best link, and link quality "
+            "is not used for path selection.",
+            "Create SD-WAN rules for critical applications in SLA or lowest-cost (SLA) mode, using the health checks.",
+            ["c"], "SD-WAN: rules for critical traffic", [], "", "manual", ctx, "sdw-norules"))
+    return out
+
+
+# ---------- ADVPN ----------
+
+def is_advpn(e):
+    return "enable" in (e.get("auto-discovery-sender"), e.get("auto-discovery-receiver"))
+
+
+def advpn_role(e):
+    if e.get("auto-discovery-sender") == "enable":
+        return "hub"
+    if e.get("auto-discovery-receiver") == "enable":
+        return "spoke"
+    return None
+
+
+def check_advpn(ctx):
+    out = []
+    p1 = ctx.cfg_edits("vpn ipsec phase1-interface")
+    hubs_open = [e for e in p1 if advpn_role(e) == "hub" and e.get("type", "static") == "dynamic"
+                 and e.get("authmethod", "psk") == "psk" and e.get("peertype", "peer") == "any"]
+    if hubs_open:
+        out.append(Finding(
+            "ADV-001", "medium", "VPN and remote access",
+            f"ADVPN hub accepts any spoke that knows the shared key ({', '.join(e.name for e in hubs_open)})",
+            "The ADVPN hub tunnel is dial-up with a pre-shared key and 'peertype any'.",
+            "Any device that has the key (e.g. from one lost spoke backup) can join the overlay and reach every "
+            "site behind it.",
+            "Authenticate spokes with certificates (authmethod signature with peer certificate checks), or at "
+            "least restrict peers with a peer ID and a network ID per overlay. Rotate the key if a spoke is lost.",
+            ["h", "i"], "ADVPN: strong spoke authentication", [e.name for e in hubs_open], "", "manual", ctx,
+            ",".join(e.name for e in hubs_open)))
+    nodpd = [e for e in p1 if is_advpn(e) and e.get("dpd", "on-demand") != "on-idle"]
+    if nodpd:
+        out.append(Finding(
+            "ADV-002", "low", "VPN and remote access",
+            f"{len(nodpd)} ADVPN tunnels do not use DPD on-idle",
+            "ADVPN tunnels have dpd " + ", ".join(sorted({e.get('dpd', 'on-demand') for e in nodpd})) + ".",
+            "In ADVPN, dead hub connections and shortcuts must be detected quickly so routing and SD-WAN can move "
+            "traffic. With on-demand or disabled DPD this can take minutes.",
+            "Set 'dpd on-idle' with a short retry interval (e.g. 5-10 s) on hub and spoke tunnels.", ["c"],
+            "ADVPN: fast failure detection", [e.name for e in nodpd],
+            "\n".join(wrap(ctx, edit_block("vpn ipsec phase1-interface", e.name,
+                                           ["set dpd on-idle", "set dpd-retryinterval 5"])) for e in nodpd),
+            "optional", ctx, ",".join(e.name for e in nodpd)))
+    return out
+
+
+# ---------- Wi-Fi (FortiAP managed by the FortiGate) ----------
+
+GUEST_WORDS = re.compile(r"guest|gaest|gæst|gast|visitor|besog|besøg|public|hotspot|byod", re.I)
+WEAK_WPA = {"wpa-personal", "wpa-enterprise", "wpa-only-personal", "wpa-only-enterprise",
+            "wpa-personal+captive-portal", "wpa-only-personal+captive-portal"}
+WPA3 = {"wpa3-sae", "wpa3-enterprise", "wpa3-sae-transition", "wpa3-only-enterprise", "owe"}
+
+
+def ssids(ctx):
+    """SSIDs (wireless-controller vap) that are in use. Mesh backhaul VAPs are left out."""
+    return [v for v in ctx.cfg_edits("wireless-controller vap") if v.get("mesh-backhaul") != "enable"]
+
+
+def is_guest(v):
+    return bool(GUEST_WORDS.search(f"{v.name} {v.get('ssid', '')}")) or v.get("security", "").find("captive") >= 0
+
+
+def check_wifi(ctx, wan):
+    out = []
+    vaps = ssids(ctx)
+    if not vaps:
+        return out
+    name = {v.name: f"{v.get('ssid') or v.name} ({v.name})" for v in vaps}
+    sec = {v.name: v.get("security", "wpa2-only-personal") for v in vaps}
+    open_ = [v for v in vaps if sec[v.name] in ("open", "captive-portal")]
+    wep = [v for v in vaps if sec[v.name].startswith("wep")]
+    tkip = [v for v in vaps if sec[v.name] in WEAK_WPA or v.get("encrypt", "AES") in ("TKIP", "TKIP-AES")]
+    psk_corp = [v for v in vaps if "personal" in sec[v.name] and not is_guest(v)]
+    nopmf = [v for v in vaps if sec[v.name] not in WPA3 and sec[v.name] not in ("open", "captive-portal")
+             and not sec[v.name].startswith("wep") and v.get("pmf", "disable") == "disable"]
+    no_wpa3 = [v for v in vaps if sec[v.name] not in WPA3 and v not in open_ and v not in wep]
+    guest_open_l2 = [v for v in vaps if is_guest(v) and v.get("intra-vap-privacy", "disable") != "enable"]
+    bridged = [v for v in vaps if v.get("local-bridging", "disable") == "enable"]
+
+    if wep:
+        out.append(Finding(
+            "WIFI-001", "critical", "Wi-Fi", f"{len(wep)} SSIDs use WEP",
+            "WEP is used on: " + ", ".join(name[v.name] for v in wep) + ".",
+            "WEP can be cracked in minutes with free tools. Anyone nearby can join the network and read the traffic.",
+            "Change to WPA2/WPA3-Enterprise (802.1X) for staff, or WPA3-SAE / WPA2 with AES for simple networks.",
+            ["h", "i"], "Wi-Fi: no WEP", [name[v.name] for v in wep],
+            "\n".join(wrap(ctx, edit_block("wireless-controller vap", v.name,
+                                           ["set security wpa2-only-personal", "set encrypt AES",
+                                            'set passphrase "<new-strong-passphrase>"'])).replace("\n", "\n# ")
+                      .join(["# ", ""]) for v in wep), "manual", ctx, ",".join(v.name for v in wep)))
+    if open_:
+        guests = [v for v in open_ if is_guest(v)]
+        out.append(Finding(
+            "WIFI-002", "high" if len(guests) < len(open_) else "medium", "Wi-Fi",
+            f"{len(open_)} SSIDs are open (no encryption)",
+            "No Wi-Fi encryption on: " + ", ".join(name[v.name] for v in open_) +
+            (" (a captive portal does not encrypt anything)." if any("captive" in sec[v.name] for v in open_) else "."),
+            "Everyone nearby can read the traffic in the air and impersonate the network (evil twin). For an internal "
+            "network this is a direct way in.",
+            "Use OWE (Enhanced Open) for guest networks so traffic is encrypted without a password, and WPA2/WPA3 for "
+            "everything else. Keep a captive portal on top if terms must be accepted.", ["h"],
+            "Wi-Fi: encrypt every SSID", [name[v.name] for v in open_], "", "manual", ctx,
+            ",".join(v.name for v in open_)))
+    if tkip:
+        out.append(Finding(
+            "WIFI-003", "high", "Wi-Fi", f"{len(tkip)} SSIDs allow WPA (v1) or TKIP",
+            "WPA version 1 or TKIP encryption is allowed on: " + ", ".join(name[v.name] for v in tkip) + ".",
+            "WPA/TKIP is deprecated and has known attacks. It also forces the whole SSID down to slow legacy rates.",
+            "Use WPA2 or WPA3 with AES (CCMP) only.", ["h"], "Wi-Fi: AES only",
+            [name[v.name] for v in tkip],
+            "\n".join(wrap(ctx, edit_block("wireless-controller vap", v.name, [
+                "set security " + ("wpa2-only-enterprise" if "enterprise" in sec[v.name] else "wpa2-only-personal"),
+                "set encrypt AES"])) for v in tkip), "optional", ctx, ",".join(v.name for v in tkip)))
+    if psk_corp:
+        out.append(Finding(
+            "WIFI-004", "medium", "Wi-Fi", f"{len(psk_corp)} internal SSIDs use a shared password (PSK)",
+            "These SSIDs are not guest networks but use WPA-Personal: " +
+            ", ".join(name[v.name] for v in psk_corp) + ".",
+            "Everyone shares one password. It spreads to former employees and private devices, cannot be revoked "
+            "per user, and log entries cannot be tied to a person. NIS2 expects access to be controlled per user.",
+            "Use WPA2/WPA3-Enterprise (802.1X) with RADIUS (e.g. FortiAuthenticator or NPS) for staff. For devices "
+            "that cannot do 802.1X, use a separate IoT SSID with MPSK or MAC-based access and its own VLAN.",
+            ["i", "j"], "Wi-Fi: 802.1X for staff", [name[v.name] for v in psk_corp], "", "manual", ctx,
+            ",".join(v.name for v in psk_corp)))
+    if guest_open_l2:
+        out.append(Finding(
+            "WIFI-005", "medium", "Wi-Fi", f"{len(guest_open_l2)} guest SSIDs without client isolation",
+            "Guest devices on " + ", ".join(name[v.name] for v in guest_open_l2) + " can talk directly to each other.",
+            "One infected guest laptop or phone can attack the other guests on the same network.",
+            "Enable intra-VAP privacy (client isolation) on guest SSIDs.", ["i"], "Wi-Fi: isolate guests",
+            [name[v.name] for v in guest_open_l2],
+            "\n".join(wrap(ctx, edit_block("wireless-controller vap", v.name, ["set intra-vap-privacy enable"]))
+                      for v in guest_open_l2), "auto", ctx, ",".join(v.name for v in guest_open_l2)))
+    # guest SSIDs that may reach internal networks through a firewall policy
+    guest_ifs = {v.name for v in vaps if is_guest(v)}
+    leaks = []
+    for p in policies(ctx):
+        if not enabled(p) or not is_accept(p):
+            continue
+        src = set(p.getall("srcintf"))
+        dst = set(p.getall("dstintf"))
+        if src & guest_ifs and (dst - wan - {"virtual-wan-link"}):
+            leaks.append(p)
+    if leaks:
+        out.append(Finding(
+            "WIFI-006", "high", "Wi-Fi", f"Guest Wi-Fi can reach internal networks ({len(leaks)} policies)",
+            "Policies allow traffic from a guest SSID to interfaces that are not internet-facing: " +
+            ", ".join(f"{pol_label(p)} → {', '.join(p.getall('dstintf'))}" for p in leaks[:5]) + ".",
+            "Guests and unmanaged devices should only reach the internet. A path to internal networks lets anyone "
+            "with the guest password scan and attack internal systems.",
+            "Allow guest SSIDs to the internet only (plus DNS/DHCP on the FortiGate). Remove or narrow the policies "
+            "to internal interfaces.", ["a", "i"], "Wi-Fi: guest network isolated from internal networks",
+            [pol_label(p) for p in leaks], "", "manual", ctx, ",".join(p.name for p in leaks)))
+    if nopmf:
+        out.append(Finding(
+            "WIFI-007", "low", "Wi-Fi", f"{len(nopmf)} SSIDs without Protected Management Frames (802.11w)",
+            "PMF is disabled on: " + ", ".join(name[v.name] for v in nopmf) + ".",
+            "Without PMF anyone nearby can send fake de-authentication frames and kick clients off the network, "
+            "e.g. to lure them to a fake access point.",
+            "Set PMF to optional (or enable where all clients support it). WPA3 enables PMF automatically.", ["h"],
+            "Wi-Fi: protected management frames", [name[v.name] for v in nopmf],
+            "\n".join(wrap(ctx, edit_block("wireless-controller vap", v.name, ["set pmf optional"])) for v in nopmf),
+            "optional", ctx, ",".join(v.name for v in nopmf)))
+    if no_wpa3 and not tkip:
+        out.append(Finding(
+            "WIFI-008", "low", "Wi-Fi", f"{len(no_wpa3)} SSIDs do not use WPA3",
+            "These SSIDs use WPA2: " + ", ".join(name[v.name] for v in no_wpa3) + ".",
+            "WPA2-Personal passwords can be attacked offline once a handshake is captured. WPA3 (SAE) prevents this "
+            "and makes PMF mandatory.",
+            "Move to WPA3-SAE or WPA3-Enterprise, or use the WPA3 transition mode while older clients remain.",
+            ["h"], "Wi-Fi: WPA3", [name[v.name] for v in no_wpa3], "", "manual", ctx,
+            ",".join(v.name for v in no_wpa3)))
+    if bridged:
+        out.append(Finding(
+            "WIFI-009", "low", "Wi-Fi", f"{len(bridged)} SSIDs are bridged locally on the access point",
+            "Local bridging is enabled on: " + ", ".join(name[v.name] for v in bridged) + ".",
+            "Traffic from these SSIDs goes straight onto the switch VLAN and does not pass the FortiGate's firewall "
+            "policies and security profiles unless that VLAN is routed through it.",
+            "Make sure the bridged VLAN is a separate segment that is routed and inspected by the FortiGate, or tunnel "
+            "the SSID to the FortiGate instead.", ["a", "i"], "Wi-Fi: traffic passes the firewall",
+            [name[v.name] for v in bridged], "", "manual", ctx, ",".join(v.name for v in bridged)))
+
+    # FortiAP management, passwords and rogue AP detection (wtp-profile)
+    profs = ctx.cfg_edits("wireless-controller wtp-profile")
+    used = {w.get("wtp-profile") for w in ctx.cfg_edits("wireless-controller wtp")} - {None}
+    profs = [p for p in profs if not used or p.name in used]
+    weak_mgmt = [p for p in profs if set(p.getall("allowaccess")) & {"telnet", "http"}]
+    if weak_mgmt:
+        out.append(Finding(
+            "WIFI-010", "high", "Wi-Fi", f"FortiAPs allow unencrypted management ({len(weak_mgmt)} profiles)",
+            "AP profiles allow telnet or http: " + ", ".join(f"{p.name} ({' '.join(p.getall('allowaccess'))})"
+                                                             for p in weak_mgmt) + ".",
+            "Passwords to the access points can be intercepted on the network.",
+            "Remove telnet and http from the AP profiles. Manage FortiAPs from the FortiGate; enable https/ssh only "
+            "for troubleshooting.", ["h", "i"], "Wi-Fi: secure AP management", [p.name for p in weak_mgmt],
+            "\n".join(wrap(ctx, edit_block("wireless-controller wtp-profile", p.name, [
+                ("set allowaccess " + " ".join(a for a in p.getall("allowaccess") if a not in ("telnet", "http")))
+                if [a for a in p.getall("allowaccess") if a not in ("telnet", "http")] else "unset allowaccess"]))
+                for p in weak_mgmt), "auto", ctx, ",".join(p.name for p in weak_mgmt)))
+    nopw = [p for p in profs if p.get("login-passwd-change", "no") != "yes"]
+    if nopw:
+        out.append(Finding(
+            "WIFI-011", "medium", "Wi-Fi", f"FortiAP local admin password is not set ({len(nopw)} profiles)",
+            "The AP profiles do not set the access points' local admin password (login-passwd-change is not 'yes').",
+            "Access points may keep the factory default admin login. Anyone with network access to an AP, or physical "
+            "access to its port, can log in and change it.",
+            "Set a strong local admin password in every AP profile (login-passwd-change yes + login-passwd).",
+            ["i"], "Wi-Fi: AP admin password", [p.name for p in nopw],
+            "# Set your own password:\n# " + wrap(ctx, "\n".join(edit_block("wireless-controller wtp-profile", p.name, [
+                "set login-passwd-change yes", 'set login-passwd "<strong-password>"']) for p in nopw))
+            .replace("\n", "\n# "), "manual", ctx, ",".join(p.name for p in nopw)))
+    wids = {w.name: w for w in ctx.cfg_edits("wireless-controller wids-profile")}
+    no_scan = []
+    for p in profs:
+        radios = [r for r in (p.config("radio-1"), p.config("radio-2"), p.config("radio-3")) if r is not None]
+        prof_wids = [r.get("wids-profile") for r in radios if r.get("mode", "ap") != "disabled"]
+        good = any(w and w in wids and wids[w].get("ap-scan", "disable") == "enable" for w in prof_wids)
+        if not good:
+            no_scan.append(p.name)
+    if no_scan:
+        out.append(Finding(
+            "WIFI-012", "medium", "Wi-Fi", "Rogue access point detection is not enabled",
+            "No WIDS profile with AP scanning is applied to the radios in: " + ", ".join(no_scan) + ".",
+            "Rogue or fake access points (evil twins) and unauthorised APs plugged into the network go unnoticed. "
+            "Detecting unauthorised devices is part of NIS2 incident handling.",
+            "Apply a WIDS profile with 'ap-scan enable' (background scanning) to the radios, and review the rogue AP "
+            "list regularly.", ["b", "i"], "Wi-Fi: rogue AP detection (WIDS)", no_scan, "", "manual", ctx, "wids"))
+    return out
+
+
+# ---------- FortiSwitch (managed via FortiLink) ----------
+
+def managed_switches(ctx):
+    return ctx.cfg_edits("switch-controller managed-switch")
+
+
+def _access_ports(sw):
+    """User-facing ports: not trunks, ISL/FortiLink uplinks or ports that are shut down."""
+    out = []
+    for p in _sub(sw, "ports"):
+        if p.get("status") == "down" or p.has("isl-local-trunk-name") or p.get("fortilink-port") == "enable" \
+                or p.get("type") == "trunk" or p.get("allowed-vlans-all") == "enable" or p.has("trunk-member") \
+                or p.get("isl-peer-device-name") or p.get("discard-mode") == "all-tagged":
+            continue
+        out.append(p)
+    return out
+
+
+def check_switch(ctx):
+    out = []
+    sws = managed_switches(ctx)
+    if not sws:
+        return out
+    ports = [(sw, p) for sw in sws for p in _access_ports(sw)]
+    label = lambda sw, p: f"{sw.name}/{p.name}"  # noqa: E731
+
+    profiles = ctx.cfg_edits("switch-controller switch-profile")
+    used_profiles = {sw.get("switch-profile", "default") for sw in sws}
+    pw_ok = any(p.name in used_profiles and p.get("login-passwd-override") == "enable" for p in profiles)
+    if not pw_ok:
+        out.append(Finding(
+            "SW-001", "high", "Switching", "FortiSwitch admin password is not managed",
+            f"{len(sws)} managed switches; no switch profile in use sets the switches' admin password "
+            "(login-passwd-override).",
+            "The switches may keep the factory default admin login. Anyone on a switch port or the management VLAN "
+            "can then take over the switch and change VLANs or mirror traffic.",
+            "Set a strong admin password in the switch profile used by all switches.", ["i"],
+            "Switching: switch admin password", [sw.name for sw in sws],
+            "# Set your own password:\n# " + wrap(ctx, edit_block("switch-controller switch-profile", "default", [
+                "set login-passwd-override enable", 'set login-passwd "<strong-password>"'])).replace("\n", "\n# "),
+            "manual", ctx, "sw-pw"))
+    if ports:
+        no_nac = [(sw, p) for sw, p in ports if not p.get("port-security-policy") and
+                  p.get("access-mode", "static") != "nac" and p.get("port-policy") in (None, "")]
+        if len(no_nac) >= max(1, len(ports) // 2):
+            out.append(Finding(
+                "SW-002", "medium", "Switching",
+                f"{len(no_nac)} of {len(ports)} access ports have no network access control",
+                "The ports have neither 802.1X (port security policy) nor NAC / dynamic port policies.",
+                "Any device plugged into a wall socket gets network access in the port's VLAN. NIS2 expects access to "
+                "the network to be controlled.",
+                "Use 802.1X (with MAB fallback for printers and IoT) or FortiSwitch NAC policies that place unknown "
+                "devices in a restricted VLAN.", ["i"], "Switching: 802.1X / NAC on access ports",
+                [label(sw, p) for sw, p in no_nac[:60]], "", "manual", ctx, "sw-nac"))
+        no_stp = [(sw, p) for sw, p in ports if p.get("stp-state", "enabled") == "disabled"]
+        no_guard = [(sw, p) for sw, p in ports if p.get("stp-bpdu-guard", "disabled") != "enabled"
+                    and p.get("loop-guard", "disabled") != "enabled"]
+        if no_stp or len(no_guard) == len(ports):
+            out.append(Finding(
+                "SW-003", "medium" if no_stp else "low", "Switching", "Weak loop protection on access ports",
+                (f"STP is disabled on {len(no_stp)} ports. " if no_stp else "") +
+                f"{len(no_guard)} of {len(ports)} access ports have neither BPDU guard nor loop guard.",
+                "A cable plugged back into the wall or a small unmanaged switch can create a loop that takes the whole "
+                "network down (broadcast storm).",
+                "Keep STP enabled, and enable BPDU guard (or loop guard) on all user-facing ports.", ["c"],
+                "Switching: loop protection", [label(sw, p) for sw, p in (no_stp or no_guard)[:60]],
+                "\n".join(wrap(ctx, f"config switch-controller managed-switch\n    edit {q(sw.name)}\n"
+                                    f"        config ports\n            edit {q(p.name)}\n"
+                                    "                set stp-state enabled\n                set stp-bpdu-guard enabled\n"
+                                    "            next\n        end\n    next\nend") for sw, p in (no_stp or no_guard)[:40]),
+                "optional", ctx, "sw-loop"))
+        default_vlan = [(sw, p) for sw, p in ports if p.get("vlan", "_default") in ("_default", "default")]
+        if default_vlan:
+            out.append(Finding(
+                "SW-006", "low", "Switching", f"{len(default_vlan)} access ports are in the default VLAN",
+                "The ports use the FortiLink default VLAN instead of a dedicated user, server or IoT VLAN.",
+                "Devices on these ports share a segment with switch management traffic and are not separated by role.",
+                "Move each port to a VLAN for its purpose (users, voice, printers, IoT, servers) and keep the default "
+                "VLAN for management only.", ["a", "i"], "Switching: segment ports by role",
+                [label(sw, p) for sw, p in default_vlan[:60]], "", "manual", ctx, "sw-defvlan"))
+    # DHCP snooping / ARP inspection on the FortiLink VLAN interfaces
+    fl = {e.name for e in ctx.glob.config("system interface").edits()} if ctx.glob.config("system interface") else set()
+    fl = {e.name for e in ctx.glob.config("system interface").edits() if e.get("fortilink") == "enable"} \
+        if ctx.glob.config("system interface") else set()
+    vlans = [e for e in (ctx.glob.config("system interface").edits() if ctx.glob.config("system interface") else [])
+             if e.get("interface") in fl and e.has("vlanid")]
+    nosnoop = [v for v in vlans if v.get("switch-controller-dhcp-snooping", "disable") != "enable"]
+    if nosnoop:
+        out.append(Finding(
+            "SW-004", "medium", "Switching", f"DHCP snooping is off on {len(nosnoop)} FortiSwitch VLANs",
+            "switch-controller-dhcp-snooping is not enabled on: " + ", ".join(v.name for v in nosnoop) + ".",
+            "A rogue DHCP server (e.g. a home router plugged in by mistake, or an attacker) can hand out its own "
+            "gateway and DNS and take over users' traffic.",
+            "Enable DHCP snooping (and ARP inspection) on the FortiSwitch VLANs, and trust only the uplink ports.",
+            ["i"], "Switching: DHCP snooping", [v.name for v in nosnoop],
+            "\n".join(wrap(ctx, edit_block("system interface", v.name, ["set switch-controller-dhcp-snooping enable"]),
+                           "global") for v in nosnoop), "optional", ctx, ",".join(v.name for v in nosnoop)))
+    storm = ctx.cfg("switch-controller storm-control")
+    if storm is None or "enable" not in (storm.get("broadcast"), storm.get("unknown-multicast"),
+                                         storm.get("unknown-unicast")):
+        out.append(Finding(
+            "SW-005", "low", "Switching", "Storm control is not enabled",
+            "switch-controller storm-control does not limit broadcast or unknown unicast/multicast traffic.",
+            "A loop or a faulty device can flood the network with broadcasts and make it unusable.",
+            "Enable storm control for broadcast and unknown traffic with a rate that fits the network.", ["c"],
+            "Switching: storm control", ["switch-controller storm-control"],
+            wrap(ctx, setting_block("switch-controller storm-control", [
+                "set rate 500", "set broadcast enable", "set unknown-unicast enable", "set unknown-multicast enable"])),
+            "optional", ctx, "sw-storm"))
+    return out
+
+
+# ---------- routing ----------
+
+def check_routing(ctx):
+    out = []
+    bgp = ctx.cfg("router bgp")
+    if bgp is None or not bgp.get("as") or bgp.get("as") == "0":
+        return out
+    peers = [("neighbor " + n.name, n) for n in _sub(bgp, "neighbor")] + \
+            [("neighbor-group " + n.name, n) for n in _sub(bgp, "neighbor-group")]
+    noauth = [label for label, n in peers if not n.has("password")]
+    if noauth:
+        out.append(Finding(
+            "RTG-001", "low", "SD-WAN and routing", f"{len(noauth)} BGP peers without authentication",
+            "These BGP neighbors or neighbor groups have no password (TCP MD5 authentication).",
+            "Without authentication a device that can reach the BGP port can try to set up a session and inject "
+            "routes, and spoofed resets are easier.",
+            "Set a password on each neighbor or neighbor group (the same on both sides), and restrict BGP with a "
+            "local-in policy.", ["h", "i"], "Routing: authenticated BGP", noauth, "", "manual", ctx, "bgp-auth"))
+    wide = []
+    for r in _sub(bgp, "neighbor-range"):
+        pfx = " ".join(r.getall("prefix"))
+        if pfx in ("0.0.0.0 0.0.0.0", "0.0.0.0/0") or pfx.endswith(" 0.0.0.0") or pfx.endswith("/0"):
+            wide.append(f"neighbor-range {r.name} ({pfx})")
+    if wide:
+        out.append(Finding(
+            "RTG-002", "medium", "SD-WAN and routing", "BGP accepts dynamic neighbors from any address",
+            "A BGP neighbor-range covers 0.0.0.0/0.",
+            "Any address that can reach the FortiGate on TCP 179 may set up a BGP session.",
+            "Limit the neighbor-range to the overlay or tunnel subnet (e.g. the ADVPN tunnel range).", ["i"],
+            "Routing: restrict dynamic BGP neighbors", wide, "", "manual", ctx, "bgp-range"))
     return out
 
 
@@ -873,6 +1341,11 @@ def run_all(root, header_info_):
         findings += check_policies(ctx, R, wan)
         findings += check_vips(ctx, R, wan)
         findings += check_vpn(ctx)
+        findings += check_advpn(ctx)
+        findings += check_wifi(ctx, wan)
+        findings += check_switch(ctx)
+        findings += check_sdwan(ctx)
+        findings += check_routing(ctx)
         findings += check_unused(ctx, ctxs)
         if not ctx.multi:
             findings += check_logging(ctx)

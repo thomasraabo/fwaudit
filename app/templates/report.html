@@ -195,6 +195,45 @@
       <h3>Logging</h3><p class="small">{{ ov.logging|join(', ') if ov.logging else 'Local only' }} · {{ ov.admins }} administrators</p>
     </div>
   </div>
+  {% for v in ov.vdom %}{% set pre = 'VDOM ' ~ v.name ~ ': ' if ov.vdoms else '' %}
+  {% if v.sdwan_detail or v.advpn or v.bgp %}
+  <h3>{{ pre }}SD-WAN, VPN overlay and routing</h3>
+  <div class="grid2">
+    {% if v.sdwan_detail %}<div>
+      <table class="tbl small"><thead><tr><th>SD-WAN member</th><th>Zone</th><th>Gateway</th></tr></thead><tbody>
+      {% for m in v.sdwan_detail.members %}<tr><td>{{ m.interface }}</td><td>{{ m.zone }}</td><td>{{ m.gateway or '-' }}</td></tr>{% endfor %}
+      </tbody></table>
+      <table class="tbl small"><thead><tr><th>Health check</th><th>Targets</th><th>SLAs</th></tr></thead><tbody>
+      {% for h in v.sdwan_detail.health_checks %}<tr><td>{{ h.name }} <span class="muted">{{ h.protocol }}</span></td><td>{{ h.servers|join(', ') }}</td><td>{{ h.slas }}</td></tr>
+      {% else %}<tr><td colspan="3" class="muted">No health checks</td></tr>{% endfor %}
+      </tbody></table>
+      <p class="small">{{ v.sdwan_detail.rules|length }} SD-WAN rules{% if v.sdwan_detail.rules %}: {% for r in v.sdwan_detail.rules %}{{ r.name or r.id }} ({{ r.mode }}){% if not loop.last %}, {% endif %}{% endfor %}{% endif %}</p>
+    </div>{% endif %}
+    <div>
+      {% if v.advpn %}<p class="small"><b>ADVPN:</b> {% for t in v.advpn %}{{ t.name }} ({{ t.role }}){% if not loop.last %}, {% endif %}{% endfor %}</p>{% endif %}
+      {% if v.bgp %}<p class="small"><b>BGP:</b> AS {{ v.bgp.as }}{% if v.bgp.router_id %}, router-id {{ v.bgp.router_id }}{% endif %} · {{ v.bgp.neighbors }} neighbors, {{ v.bgp.neighbor_groups }} neighbor groups, {{ v.bgp.neighbor_ranges }} dynamic ranges, {{ v.bgp.networks }} networks</p>{% endif %}
+    </div>
+  </div>
+  {% endif %}
+  {% if v.wifi %}
+  <h3>{{ pre }}Wi-Fi</h3>
+  <table class="tbl small"><thead><tr><th>SSID</th><th>Security</th><th>Type</th><th>VLAN</th><th>Path</th></tr></thead><tbody>
+  {% for s in v.wifi.ssids %}<tr><td>{{ s.ssid }} <span class="muted">{{ s.name }}{% if not s.broadcast %} · hidden{% endif %}</span></td>
+    <td>{{ s.security }}</td><td>{{ 'Guest' if s.guest else 'Internal' }}</td><td>{{ s.vlan or '-' }}</td>
+    <td>{{ 'Local bridge' if s.local_bridging else 'Tunnel to FortiGate' }}</td></tr>{% endfor %}
+  </tbody></table>
+  <p class="small">{{ v.wifi.aps }} FortiAPs configured · AP profiles: {{ v.wifi.ap_profiles|join(', ') or '-' }}</p>
+  {% endif %}
+  {% if v.switches %}
+  <h3>{{ pre }}FortiSwitch</h3>
+  <p class="small">{% for s in v.switches %}{{ s.name }} ({{ s.ports }} ports, profile {{ s.profile }}){% if not loop.last %} · {% endif %}{% endfor %}</p>
+  {% endif %}
+  {% endfor %}
+  {% if a.runtime %}{% include "runtime.html" %}{% endif %}
+  <details class="inventory">
+    <summary>Everything in the configuration ({{ ov.inventory|length }} sections analysed)</summary>
+    <div class="invgrid">{% for i in ov.inventory %}<span><code>{{ i.section }}</code>{% if i.scope %} <span class="muted">{{ i.scope }}</span>{% endif %}{% if i.entries %} · {{ i.entries }}{% endif %}</span>{% endfor %}</div>
+  </details>
 </section>
 
 <section>
@@ -240,7 +279,7 @@
   <table class="tbl small checklist"><tbody>
   {% for r in a.results %}
     <tr class="r-{{ r.status }}"><td>{{ {'pass': '✔', 'fail': '✖', 'info': 'ⓘ', 'skip': '–'}[r.status] }}</td><td>{{ r.id }}</td><td>{{ r.title }}</td>
-      <td class="muted">{{ r.category }}</td><td>{% if r.worst %}<span class="badge sev-{{ r.worst }}">{{ SEV_LABEL[r.worst] }}</span>{% elif r.status == 'skip' %}not tested{% endif %}</td></tr>
+      <td class="muted">{{ r.category }}</td><td>{% if r.worst %}<span class="badge sev-{{ r.worst }}">{{ SEV_LABEL[r.worst] }}</span>{% elif r.status == 'skip' %}<span class="muted">not in use · {{ r.note or 'not tested' }}</span>{% endif %}</td></tr>
   {% endfor %}
   </tbody></table>
 </section>

@@ -5,6 +5,25 @@ and versions follow [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-06
+
+### Added
+- **Wi-Fi (FortiAP)**: 12 checks on SSIDs and AP profiles: WEP, open SSIDs, WPA/TKIP, PSK on staff SSIDs,
+  guest client isolation, guest Wi-Fi reaching internal networks, PMF, WPA3, local bridging, unencrypted AP
+  management, AP admin password and rogue AP detection (WIDS).
+- **FortiSwitch**: switch admin password, 802.1X/NAC on access ports, loop protection, DHCP snooping, storm
+  control and access ports in the default VLAN.
+- **SD-WAN, ADVPN and routing**: health checks and SLAs, unmonitored members, single probe targets, missing rules,
+  single link, ADVPN hub authentication, DPD on ADVPN tunnels, BGP without authentication, open BGP neighbor-range.
+- **Live data**: the collectors also fetch FortiAP, Wi-Fi client, rogue AP and FortiSwitch status from the monitor
+  API. fwaudit checks for offline APs and switches, mixed AP firmware, foreign APs broadcasting your SSIDs (evil
+  twin), unauthorised APs on the wired network, busy channels, overlapping 2.4 GHz channels, noise, overloaded
+  radios, weak client signal and too many 2.4 GHz clients. Client MAC/IP addresses, host names and user names are
+  dropped on parsing and never stored or shown. A live data file can also be uploaded by hand.
+- Report overview with SD-WAN members and health checks, ADVPN role, BGP, SSIDs, switches, live status and a list
+  of every configuration section that was analysed. All of it is also given to the AI (SSID names anonymised).
+- The checklist shows checks for features that are not configured as "not in use" instead of "passed".
+
 ## [1.3.0] - 2026-12-06
 
 ### Added

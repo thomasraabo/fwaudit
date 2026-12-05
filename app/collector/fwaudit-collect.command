@@ -188,6 +188,28 @@ head -c 40 "$WORK/conf" | grep -qE '^(#config-version|config )' \
 echo "Fetching hit counts ..."
 HITS=1
 fgt "/api/v2/monitor/firewall/policy?global=1" "$WORK/hits" || { HITS=0; echo "  Warning: no hit counts. Continuing without them."; }
+
+# Live Wi-Fi and switch status (only what the monitor API offers; fwaudit drops client MACs, IPs and names)
+echo "Fetching live Wi-Fi and switch status ..."
+soft_json() { # soft_json <path> <file>: never stops the script; writes null when there is no usable answer
+  local code
+  code=$(curl -sS $K --max-time 60 -b "$JAR" -H @"$WORK/auth" -o "$2" -w '%{http_code}' "https://$HOST_$1" 2>/dev/null)
+  if [ "$code" = 200 ] && head -c 1 "$2" | grep -q '[{[]'; then return 0; fi
+  echo null > "$2"; return 1
+}
+LIVE=0
+soft_json "/api/v2/monitor/wifi/managed_ap" "$WORK/l_ap" && LIVE=1
+soft_json "/api/v2/monitor/wifi/client" "$WORK/l_cl" && LIVE=1
+soft_json "/api/v2/monitor/wifi/rogue_ap" "$WORK/l_rg" && LIVE=1
+if soft_json "/api/v2/monitor/switch-controller/managed-switch/status" "$WORK/l_sw" \
+   || soft_json "/api/v2/monitor/switch-controller/managed-switch" "$WORK/l_sw"; then LIVE=1; fi
+if [ "$LIVE" = 1 ]; then
+  { printf '{"collector":"fwaudit-sh","collected":"%s","wifi_managed_ap":' "$(date '+%Y-%m-%d %H:%M')"
+    cat "$WORK/l_ap"; printf ',"wifi_client":'; cat "$WORK/l_cl"; printf ',"wifi_rogue_ap":'; cat "$WORK/l_rg"
+    printf ',"switch_status":'; cat "$WORK/l_sw"; printf '}'; } > "$WORK/live"
+else
+  echo "  No managed FortiAPs or FortiSwitches answered. Continuing without live data."
+fi
 logout
 rm -f "$WORK/auth" "$JAR"
 
@@ -200,6 +222,9 @@ if [ "$SAVE_ONLY" = 1 ]; then
   if [ "$HITS" = 1 ]; then
     cp "$WORK/hits" "$DIR/$SAFE-$STAMP-hitcounts.json" && echo "Saved: $DIR/$SAFE-$STAMP-hitcounts.json"
   fi
+  if [ "$LIVE" = 1 ]; then
+    cp "$WORK/live" "$DIR/$SAFE-$STAMP-live.json" && echo "Saved: $DIR/$SAFE-$STAMP-live.json"
+  fi
   echo "Upload the files at $SERVER"
   [ "$INTERACTIVE" = 1 ] && read -r -p "Press Enter to close " _
   exit 0
@@ -210,6 +235,7 @@ echo "Sending to $SERVER ..."
 ARGS=(-sS --max-time 120 -A "fwaudit-collect-sh/1.0" --form-string "customer=$CUSTOMER"
       --form-string "consultant=$CONSULTANT" -F "config=@conf;filename=$SAFE.conf")
 [ "$HITS" = 1 ] && ARGS+=(-F "hits=@hits;filename=$SAFE-hitcounts.json")
+[ "$LIVE" = 1 ] && ARGS+=(-F "runtime=@live;filename=$SAFE-live.json")
 RES="$(cd "$WORK" && curl "${ARGS[@]}" "${SERVER%/}/api/upload")" || fail "Upload to $SERVER failed."
 URLPATH="$(printf '%s' "$RES" | sed -n 's/.*"url" *: *"\([^"]*\)".*/\1/p')"
 [ -z "$URLPATH" ] && fail "fwaudit answered: $RES"

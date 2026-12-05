@@ -13,7 +13,7 @@ Runs at https://fwaudit.kloevevej46.dk. See [docs/DEPLOY.md](docs/DEPLOY.md).
 - Resolves addresses, groups, services, zones and VIPs into real IP and port sets, so policies can be compared.
 - Overview: interfaces and roles, traffic between zones, VPNs, security profiles, logging and administrators.
 
-**Findings (48 checks)**
+**Findings (87 checks)**
 - Rule base: any-any, broad access from the internet, service ALL, shadowed and redundant policies, VIPs that
   expose all ports or RDP/SMB/SSH, undocumented policies.
 - Logging: policies without logging, implicit deny, central logging (FortiAnalyzer/syslog/cloud), unencrypted syslog, NTP.
@@ -22,6 +22,13 @@ Runs at https://fwaudit.kloevevej46.dk. See [docs/DEPLOY.md](docs/DEPLOY.md).
   strong-crypto, TLS versions, lockout, password policy, SNMP, USB auto-install, banner.
 - VPN: weak IKE/IPsec algorithms and DH groups, IKEv1 and aggressive mode, PSK on dial-up, PFS, DPD,
   SSL VPN (Fortinet recommends IPsec or ZTNA), users without MFA.
+- Wi-Fi (FortiAP): WEP, open SSIDs, WPA/TKIP, PSK on staff networks, guest isolation, guest Wi-Fi reaching internal
+  networks, PMF, WPA3, local bridging, AP management protocols and password, rogue AP detection (WIDS).
+- FortiSwitch: admin password, 802.1X/NAC, loop protection, DHCP snooping, storm control, default VLAN.
+- SD-WAN, ADVPN and routing: health checks/SLA, unmonitored members, probe targets, rules, single link, ADVPN hub
+  authentication and DPD, BGP authentication and open neighbor ranges.
+- Live data (from the collector): offline APs/switches, AP firmware, evil-twin SSIDs, rogue APs on the wire,
+  channel load, 2.4 GHz channel plan, noise, clients per radio, weak signal, band usage.
 - System: firmware version, signature updates, HA.
 - Housekeeping: unused objects, duplicates, disabled policies. With hit counts: policies without hits and stale policies.
 
@@ -80,6 +87,11 @@ Log in with either:
 - **An API token** from a REST API admin (see below).
 
 The login or token is only sent to the FortiGate, never to fwaudit.
+
+Besides the config and hit counts, the collector fetches live status from the monitor API: FortiAPs, Wi-Fi clients,
+rogue APs and FortiSwitches. fwaudit keeps only aggregated figures; client MAC/IP addresses, host names and user names
+are dropped as soon as the data arrives. The API user needs read access to Wi-Fi and switch status (`wifi read`,
+`netgrp read`); without it the collector simply continues without live data.
 
 The REST API uses the same port as the web GUI. If the GUI runs on another port than 443 (e.g. 8443), the
 collector finds it by itself; you can also give it as `192.168.1.1:8443`. The interface you connect to must

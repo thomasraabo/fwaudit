@@ -261,6 +261,28 @@ if (-not ($head.StartsWith("#config-version") -or $head.StartsWith("config "))) 
 Write-Host "Fetching hit counts ..."
 $hits = Get-Fgt "/api/v2/monitor/firewall/policy?global=1" -Soft
 if (-not $hits) { Write-Host "  Warning: no hit counts. Continuing without them." -ForegroundColor Yellow }
+
+# Live Wi-Fi and switch status (only what the monitor API offers; fwaudit drops client MACs, IPs and names)
+Write-Host "Fetching live Wi-Fi and switch status ..."
+function Get-Json([string]$path) {
+    $b = Get-Fgt $path -Soft
+    if (-not $b) { return "null" }
+    $t = [Text.Encoding]::UTF8.GetString($b).Trim()
+    if ($t.StartsWith("{") -or $t.StartsWith("[")) { return $t }
+    return "null"
+}
+$ap = Get-Json "/api/v2/monitor/wifi/managed_ap"
+$cl = Get-Json "/api/v2/monitor/wifi/client"
+$rg = Get-Json "/api/v2/monitor/wifi/rogue_ap"
+$sw = Get-Json "/api/v2/monitor/switch-controller/managed-switch/status"
+if ($sw -eq "null") { $sw = Get-Json "/api/v2/monitor/switch-controller/managed-switch" }
+$live = $null
+if (($ap, $cl, $rg, $sw) -ne "null") {
+    $live = [Text.Encoding]::UTF8.GetBytes('{"collector":"fwaudit-ps","collected":"' + (Get-Date -Format "yyyy-MM-dd HH:mm") +
+        '","wifi_managed_ap":' + $ap + ',"wifi_client":' + $cl + ',"wifi_rogue_ap":' + $rg + ',"switch_status":' + $sw + '}')
+} else {
+    Write-Host "  No managed FortiAPs or FortiSwitches answered. Continuing without live data." -ForegroundColor Yellow
+}
 Disconnect-Fgt
 $token = $null; $auth = $null
 
@@ -277,6 +299,11 @@ if ($SaveOnly) {
         $hf = Join-Path $dir "$safe-$stamp-hitcounts.json"
         [IO.File]::WriteAllBytes($hf, $hits)
         Write-Host "Saved: $hf"
+    }
+    if ($live) {
+        $lf = Join-Path $dir "$safe-$stamp-live.json"
+        [IO.File]::WriteAllBytes($lf, $live)
+        Write-Host "Saved: $lf"
     }
     Write-Host "Upload the files at $Server"
     if ($interactive) { [void](Read-Host "Press Enter to close") }
@@ -299,6 +326,7 @@ Add-Field "customer" $Customer
 Add-Field "consultant" $Consultant
 Add-File "config" "$safe.conf" $conf
 if ($hits) { Add-File "hits" "$safe-hitcounts.json" $hits }
+if ($live) { Add-File "runtime" "$safe-live.json" $live }
 Add-Text "--$boundary--`r`n"
 
 Write-Host "Sending to $Server ..."

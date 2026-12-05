@@ -3,25 +3,34 @@ import math
 
 import checks
 import overview
-from catalog import results
+import runtime
+from catalog import features, results
 from fortiparse import header_info, parse
 from nis2 import SEV_WEIGHT, SEVERITIES, coverage
 
 
 class Audit:
-    def __init__(self, text, filename="", hits=None):
+    def __init__(self, text, filename="", hits=None, runtime_data=None):
         self.text = text
         self.filename = filename
         self.root, self.header = parse(text)
         self.info = header_info(self.header)
         self.ctxs, findings = checks.run_all(self.root, self.info)
         self.hits = hits
+        self.runtime = runtime_data
         if hits:
             import hitcounts
             findings += hitcounts.check_hits(self.ctxs, hits)
+        if runtime_data:
+            findings += runtime.check(self.ctxs, runtime_data)
         self.findings = sorted(findings, key=lambda f: (SEVERITIES.index(f.severity), f.check))
         self.overview = overview.build(self.root, self.header, self.info, self.ctxs)
-        self.results = results(self.findings, bool(hits))
+        self.features = features(self.ctxs)
+        if runtime.has_wifi(runtime_data):
+            self.features.add("wifi_live")
+        if runtime.has_switch(runtime_data):
+            self.features.add("switch_live")
+        self.results = results(self.findings, bool(hits), self.features)
         self.nis2 = coverage([f for f in self.findings if f.severity != "info"])
         self.score, self.grade = score(self.findings)
 

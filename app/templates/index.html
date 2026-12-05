@@ -22,6 +22,10 @@
       <input type="file" name="hits" accept=".json">
       <span class="hint">Output of <code>GET /api/v2/monitor/firewall/policy?global=1</code>. Finds policies that are never used.
         The counters reset at reboot.</span></label>
+    <label>Live Wi-Fi and switch data (JSON from the collector)
+      <input type="file" name="runtime" accept=".json">
+      <span class="hint">Saved by the collector with "save only". APs, channels, clients, rogue APs and switch status.
+        The collector sends it automatically when it uploads.</span></label>
     <label>Previous config (for before/after)
       <input type="file" name="previous" accept=".conf,.cfg,.txt">
       <span class="hint">Shows what has been fixed and what is new since the last audit.</span></label>

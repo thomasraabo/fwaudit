@@ -1,0 +1,31 @@
+{
+  "collector": "fwaudit-test",
+  "collected": "2026-12-06 10:00",
+  "wifi_managed_ap": {"results": [
+    {"name": "FP231FTF00000001", "model": "FAP231F", "os_version": "v7.4.3", "status": "connected", "clients": 52,
+     "radio": [
+       {"radio_id": 1, "radio_type": "802.11ax-2G", "oper_chan": 3, "channel_utilization_percent": 81,
+        "client_count": 44, "noise_floor": -80},
+       {"radio_id": 2, "radio_type": "802.11ax-5G", "oper_chan": 36, "channel_utilization_percent": 22,
+        "client_count": 8, "noise_floor": -95}]},
+    {"name": "FP231FTF00000002", "model": "FAP231F", "os_version": "v7.2.4", "status": "disconnected", "clients": 0,
+     "radio": []}]},
+  "wifi_client": {"results": [
+    {"mac": "aa:bb:cc:00:00:01", "ip": "10.10.30.11", "hostname": "laptop-jens", "user": "jens", "ssid": "ACME-Corp", "band": "802.11ax-2G", "signal": -80},
+    {"mac": "aa:bb:cc:00:00:02", "ssid": "ACME-Corp", "band": "802.11ax-2G", "signal": -78},
+    {"mac": "aa:bb:cc:00:00:03", "ssid": "ACME-Corp", "band": "802.11ax-2G", "signal": -60},
+    {"mac": "aa:bb:cc:00:00:04", "ssid": "ACME-Corp", "band": "802.11ax-2G", "signal": -65},
+    {"mac": "aa:bb:cc:00:00:05", "ssid": "ACME-Corp", "band": "802.11ax-2G", "signal": -77},
+    {"mac": "aa:bb:cc:00:00:06", "ssid": "ACME-Guest", "band": "802.11ax-2G", "signal": -55},
+    {"mac": "aa:bb:cc:00:00:07", "ssid": "ACME-Guest", "band": "802.11ax-2G", "signal": -50},
+    {"mac": "aa:bb:cc:00:00:08", "ssid": "ACME-Guest", "band": "802.11ax-5G", "signal": -58},
+    {"mac": "aa:bb:cc:00:00:09", "ssid": "ACME-Corp", "band": "802.11ax-5G", "signal": -62},
+    {"mac": "aa:bb:cc:00:00:10", "ssid": "ACME-Corp", "band": "802.11ax-5G", "signal": -70}]},
+  "wifi_rogue_ap": {"results": [
+    {"ssid": "ACME-Corp", "bssid": "de:ad:be:ef:00:01", "status": "unclassified", "is_wired": false, "signal_strength": -60, "channel": 6},
+    {"ssid": "Linksys", "bssid": "de:ad:be:ef:00:02", "status": "rogue", "is_wired": true, "signal_strength": -55, "channel": 11},
+    {"ssid": "Neighbour", "bssid": "de:ad:be:ef:00:03", "status": "accepted", "is_wired": false, "signal_strength": -85, "channel": 1}]},
+  "switch_status": {"results": [
+    {"name": "S124FTF000000001", "status": "Connected", "os_version": "S124FP-v7.4.3"},
+    {"name": "S124FTF000000002", "status": "Offline", "os_version": "S124FP-v7.4.3"}]}
+}

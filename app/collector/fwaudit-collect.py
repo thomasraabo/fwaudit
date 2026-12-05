@@ -173,6 +173,26 @@ class Fgt:
         except urllib.error.URLError as e:
             self._conn_error(e)
 
+    def soft_json(self, path):
+        """A monitor answer as parsed JSON, or None. Never stops the collector."""
+        req = urllib.request.Request(f"https://{self.host}{path}", headers=dict(self.headers))
+        try:
+            with self.opener.open(req, timeout=60) as r:
+                return json.loads(r.read().decode(errors="replace"))
+        except (urllib.error.URLError, OSError, ValueError):
+            return None
+
+    def live(self):
+        parts = {"wifi_managed_ap": self.soft_json("/api/v2/monitor/wifi/managed_ap"),
+                 "wifi_client": self.soft_json("/api/v2/monitor/wifi/client"),
+                 "wifi_rogue_ap": self.soft_json("/api/v2/monitor/wifi/rogue_ap"),
+                 "switch_status": self.soft_json("/api/v2/monitor/switch-controller/managed-switch/status")
+                 or self.soft_json("/api/v2/monitor/switch-controller/managed-switch")}
+        if not any(v is not None for v in parts.values()):
+            return None
+        return json.dumps({"collector": "fwaudit-py", "collected": datetime.datetime.now().strftime("%Y-%m-%d %H:%M"),
+                           **parts}).encode()
+
     def backup(self):
         # FortiOS 7.6+ uses POST with JSON; older versions use GET with query parameters
         try:
@@ -237,6 +257,11 @@ def main():
     except (SystemExit, urllib.error.HTTPError) as e:
         print(f"  Warning: {e}. Continuing without hit counts.")
         hits = None
+    # Live Wi-Fi and switch status (only what the monitor API offers; fwaudit drops client MACs, IPs and names)
+    print("Fetching live Wi-Fi and switch status ...")
+    live = fgt.live()
+    if live is None:
+        print("  No managed FortiAPs or FortiSwitches answered. Continuing without live data.")
     fgt.logout()
 
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M")
@@ -249,11 +274,17 @@ def main():
             hf = f"{safe}-{stamp}-hitcounts.json"
             open(hf, "wb").write(hits)
             print(f"Saved: {hf}")
+        if live:
+            lf = f"{safe}-{stamp}-live.json"
+            open(lf, "wb").write(live)
+            print(f"Saved: {lf}")
         print(f"Upload the files at {a.server}")
         return
     files = {"config": (f"{safe}.conf", conf)}
     if hits:
         files["hits"] = (f"{safe}-hitcounts.json", hits)
+    if live:
+        files["runtime"] = (f"{safe}-live.json", live)
     print(f"Sending to {a.server} ...")
     res = upload(a.server, files, {"customer": a.customer, "consultant": a.consultant})
     print("Report ready (valid for 60 minutes):")

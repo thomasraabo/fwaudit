@@ -90,6 +90,9 @@ details.finding summary::-webkit-details-marker { display: none; }
 .eff-low { background: #d3f9d8; color: #1e6b30; } .eff-medium { background: #fff3bf; color: #7a5b00; } .eff-high { background: #ffe3e3; color: #8b0000; }
 ul.arch, ul.qw { padding-left: 18px; } ul.qw { list-style: none; padding-left: 0; }
 .top5 li { break-inside: avoid; }
+details.inventory { margin-top: 14px; } details.inventory summary { cursor: pointer; color: var(--accent2); font-weight: 600; }
+.invgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 2px 14px; font-size: 12px; margin-top: 8px; }
+.export details.inventory .invgrid, details.inventory[open] .invgrid { display: grid; }
 .inline { display: inline; }
 .dl { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
 .view pre.code { max-height: 75vh; overflow: auto; }
