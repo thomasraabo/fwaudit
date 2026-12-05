@@ -11,6 +11,25 @@ internet → router :80/:443 → Caddy (/srv/caddy)
 
 fwaudit har ingen database og ingen åben port på serveren. Den kan kun nås gennem Caddy.
 
+## Hurtig vej: install-scriptet
+
+`deploy/install.sh` gør det hele: deploy-nøgle, kode, `.env` med stærke koder, build, Caddy, tests og sundhedstjek.
+Det kan køres igen ved opdateringer. Første gang (som `tr` på serveren):
+
+```bash
+ssh-keygen -q -t ed25519 -f ~/.ssh/github_fwaudit -N "" -C fwaudit-server; printf '\nHost github-fwaudit\n    HostName github.com\n    User git\n    IdentityFile ~/.ssh/github_fwaudit\n    IdentitiesOnly yes\n' >> ~/.ssh/config; cat ~/.ssh/github_fwaudit.pub
+```
+
+Læg nøglen på https://github.com/thomasraabo/fwaudit/settings/keys/new (uden skriveadgang), og kør:
+
+```bash
+git clone git@github-fwaudit:thomasraabo/fwaudit.git ~/fwaudit && bash ~/fwaudit/deploy/install.sh
+```
+
+Opdatering senere: `bash ~/fwaudit/deploy/install.sh`
+
+Trinene herunder er det samme gjort i hånden.
+
 ## Før første installation
 
 1. DNS: opret `fwaudit.kloevevej46.dk` A → hjemmets offentlige IP (samme som `mad.kloevevej46.dk`).
