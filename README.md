@@ -37,7 +37,9 @@ The checklist also shows what passed.
 
 **AI recommendations (OpenRouter)**
 - The AI receives an anonymised overview of the whole rule base and architecture, finds improvements the rule
-  engine does not catch, and writes a prioritised action plan, a NIS2 assessment and a management summary.
+  engine does not catch, and writes a short management summary, a **Top 5 actions** list (why, how, effort),
+  a NIS2 assessment and quick wins. Every answer is cleaned and shortened before it is shown, so the report
+  stays readable even when a free model rambles.
 - Recommended free model: `nvidia/nemotron-3-ultra-550b-a55b:free`. Fallback: `openrouter/free` (OpenRouter's
   router, which picks whichever free model is available). Choose from a dropdown of all free models under Settings,
   or enter any OpenRouter model id (e.g. a paid model).

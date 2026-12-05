@@ -425,6 +425,40 @@ def test_ai_daily_limit_stops_at_once(a):
     assert len(seen) == 1 and "daily limit" in str(e.value)
 
 
+RAMBLING = (
+    "The firewall provides basic connectivity but lacks fundamental security controls. Critical services like SSH "
+    "are published directly to the internet. Immediate action is needed to enable SSL inspection and enforce MFA. "
+    "The current posture does not meet NIS2 requirements for access control. A structured hardening plan should be "
+    "executed within 30 days. FortiAnalyzer Cloud logging is a positive foundation. Regular audits must be "
+    "institutionalised. End of summary. This text is intentionally detailed to satisfy the 3-5 sentence "
+    "requirement while covering all critical points. It will be truncated in the final JSON to meet the sentence "
+    "count. The actual management_summary field will be concise. The above is internal reasoning. Now producing "
+    "the final JSON.")
+
+
+def test_ai_clean_makes_rambling_readable():
+    res = ai.clean({"management_summary": RAMBLING, "architecture": "Flat network. " * 20,
+                    "priorities": [{"title": f"Action {i}", "why": "w", "how": "h", "effort": "Middel",
+                                    "related": ["FW-001", "nonsense"], "nis2": ["(i)"]} for i in range(9)]})
+    s = res["management_summary"]
+    assert len(ai.sentences(s)) <= 5 and len(s) <= 700
+    for bad in ("JSON", "internal reasoning", "sentence", "End of summary", "truncated"):
+        assert bad not in s, bad
+    assert s.startswith("The firewall provides basic connectivity")
+    assert len(ai.sentences(res["architecture"])) <= 4
+    assert len(res["top5"]) == 5 and res["top5"][0]["effort"] == "medium"
+    assert res["top5"][0]["related"] == ["FW-001"] and res["top5"][0]["nis2"] == ["i"]
+
+
+def test_ai_clean_caps_long_fields():
+    res = ai.clean({"top5": [{"title": "x " * 200, "why": "y " * 400, "how": "z " * 400}],
+                    "quick_wins": ["q " * 100] * 9, "additional_findings": [{"title": "t", "detail": "d " * 500}] * 9})
+    t = res["top5"][0]
+    assert len(t["title"]) <= 91 and len(t["why"]) <= 221 and len(t["how"]) <= 321
+    assert len(res["quick_wins"]) == 5 and all(len(q) <= 141 for q in res["quick_wins"])
+    assert len(res["additional_findings"]) == 6 and len(res["additional_findings"][0]["detail"]) <= 301
+
+
 def test_ai_no_key(a):
     with pytest.raises(ai.AIError):
         ai.analyse(a, "")

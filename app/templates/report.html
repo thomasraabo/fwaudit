@@ -95,8 +95,27 @@
 {% if ai_result and ai_result.management_summary %}
 <section class="card summary">
   <h2>Management summary</h2>
-  <p>{{ ai_result.management_summary }}</p>
+  <p class="lead">{{ ai_result.management_summary }}</p>
   <p class="hint">AI-generated ({{ ai_result.model }}) from an anonymised overview. Reviewed by consultant: ☐</p>
+</section>
+{% endif %}
+
+{% set top5 = (ai_result.top5 or ai_result.priorities or [])[:5] if ai_result else [] %}
+{% if top5 %}
+<section class="card top5">
+  <h2>Top 5 actions</h2>
+  <ol class="top5list">
+  {% for p in top5 %}
+    <li>
+      <div class="t5head"><span class="t5n">{{ loop.index }}</span><b>{{ p.title }}</b>
+        {% if p.effort %}<span class="effort eff-{{ p.effort }}">{{ p.effort|capitalize }} effort</span>{% endif %}</div>
+      {% if p.why %}<p><span class="lbl">Why</span>{{ p.why }}</p>{% endif %}
+      {% if p.how %}<p><span class="lbl">How</span>{{ p.how }}</p>{% endif %}
+      {% if p.related or p.nis2 %}<p class="small muted">{% if p.related %}Related: {% for r in p.related %}{{ r }}{% if not loop.last %}, {% endif %}{% endfor %}{% endif %}{% if p.related and p.nis2 %} · {% endif %}{% if p.nis2 %}NIS2 {{ p.nis2|join(', ') }}{% endif %}</p>{% endif %}
+    </li>
+  {% endfor %}
+  </ol>
+  <p class="hint">Prioritised by the AI from the whole configuration and the rule engine's findings. Check before committing to a plan.</p>
 </section>
 {% endif %}
 
@@ -130,16 +149,14 @@
 <section class="card ai" id="ai">
   <h2>AI recommendations</h2>
   {% if ai_result %}
-    {% if ai_result.architecture %}<h3>Architecture</h3><p>{{ ai_result.architecture }}</p>{% endif %}
-    {% if ai_result.priorities %}<h3>Prioritised action plan</h3><ol>
-      {% for p in ai_result.priorities %}<li><b>{{ p.title }}</b>{% if p.effort %} <span class="muted">(effort: {{ p.effort }})</span>{% endif %}
-        <div>{{ p.why }}</div><div class="small"><i>How:</i> {{ p.how }}</div>
-        {% if p.related or p.nis2 %}<div class="small muted">{{ p.related|join(', ') }}{% if p.nis2 %} · NIS2 {{ p.nis2|join(', ') }}{% endif %}</div>{% endif %}</li>{% endfor %}</ol>{% endif %}
+    {% if ai_result.architecture %}<h3>Architecture</h3>
+      <ul class="arch">{% for x in sentences(ai_result.architecture) %}<li>{{ x }}</li>{% endfor %}</ul>{% endif %}
+    {% if top5 %}<p class="small muted">The top 5 actions are shown near the top of the report.</p>{% endif %}
     {% if ai_result.additional_findings %}<h3>Additional findings from AI</h3>
       {% for x in ai_result.additional_findings %}<div class="aif"><span class="badge sev-{{ x.severity }}">{{ SEV_LABEL[x.severity] }}</span> <b>{{ x.title }}</b>
         <p>{{ x.detail }}</p><p class="small"><i>Recommendation:</i> {{ x.recommendation }}</p>
         {% if x.cli %}<pre class="code">{{ x.cli }}</pre><p class="hint">AI suggestion. Verify syntax and names before use.</p>{% endif %}</div>{% endfor %}{% endif %}
-    {% if ai_result.quick_wins %}<h3>Quick wins</h3><ul>{% for q in ai_result.quick_wins %}<li>{{ q }}</li>{% endfor %}</ul>{% endif %}
+    {% if ai_result.quick_wins %}<h3>Quick wins</h3><ul class="qw">{% for q in ai_result.quick_wins %}<li>☐ {{ q }}</li>{% endfor %}</ul>{% endif %}
     <p class="hint">Model: {{ ai_result.model }}.{% if ai_result.note %} {{ ai_result.note }}{% endif %} AI can be wrong. The consultant is responsible for the report.</p>
   {% elif not export %}
     <p>The AI reviews the whole rule base and architecture and finds improvements the rule engine does not catch. It only

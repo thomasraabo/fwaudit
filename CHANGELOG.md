@@ -5,6 +5,26 @@ and versions follow [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-06
+
+### Added
+- "Top 5 actions" card near the top of the report when the AI analysis has run: five numbered actions with
+  Why, How, effort (low/medium/high) and related checks and NIS2 areas. Also in the HTML and PDF reports.
+
+### Fixed
+- Collector login failed on FortiOS 7.6 and later, where the web GUI logs in via `POST /api/v2/authentication`
+  (JSON) and `/logincheck` no longer exists. The collectors now use the new login first and fall back to
+  `/logincheck` on older versions. They understand the new cookies (`session_key_*`, `ccsrf_token_*`),
+  post-login disclaimers, two-factor, lockout and forced password change, and log out with
+  `DELETE /api/v2/authentication`.
+
+### Changed
+- The AI prompt now asks for exactly five top actions and sets strict length limits for every text field.
+- Every AI answer is cleaned before it is shown: the model's remarks about itself ("Now producing the final
+  JSON", sentence counts, reasoning) are removed, the management summary is capped at 5 sentences, the
+  architecture at 4 (shown as bullet points), and long fields are shortened.
+- Quick wins are shown as a checklist.
+
 ## [1.2.2] - 2026-12-05
 
 ### Fixed

@@ -95,21 +95,48 @@ esac
 # Secrets go in files, so they never show up in the process list
 if [ -n "$FGT_USER" ]; then
   echo "Logging in to $HOST_ as $FGT_USER ..."
-  printf '%s' "$PASSWORD" > "$WORK/pw"; chmod 600 "$WORK/pw"; unset PASSWORD
-  # Same login as the web GUI: /logincheck returns a session cookie and a CSRF token
-  # Relative file name inside $WORK: works with every curl build (also Git Bash on Windows)
-  ANSWER=$(cd "$WORK" && curl -sS $K --max-time 60 -b cookies -c cookies --data "ajax=1" \
-    --data-urlencode "username=$FGT_USER" --data-urlencode "secretkey@pw" "https://$HOST_/logincheck") \
+  printf '%s' "$PASSWORD" > "$WORK/pw"; chmod 600 "$WORK/pw"
+  # Same login as the web GUI. FortiOS 7.6 and later: POST /api/v2/authentication with JSON.
+  # Older versions: POST /logincheck with a form. Both give a session cookie and a CSRF token.
+  json_escape() { printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/	/\\t/g'; }
+  printf '{"username":"%s","password":"%s","ack_pre_disclaimer":true}' \
+    "$(json_escape "$FGT_USER")" "$(json_escape "$PASSWORD")" > "$WORK/login.json"
+  chmod 600 "$WORK/login.json"; unset PASSWORD
+  # Relative file names inside $WORK: work with every curl build (also Git Bash on Windows)
+  ANSWER=$(cd "$WORK" && curl -sS $K --max-time 60 -b cookies -c cookies -H "Content-Type: application/json" \
+    --data @login.json "https://$HOST_/api/v2/authentication") \
     || fail "Could not connect to $HOST_. If it uses a self-signed certificate, run again with --insecure."
-  rm -f "$WORK/pw"
-  CSRF=$(awk -F'\t' '$6 ~ /^ccsrftoken/ {print $7}' "$JAR" | tail -1 | tr -d '"')
-  case "$ANSWER" in
-    1*) [ -n "$CSRF" ] || fail "Login failed: the FortiGate did not return a session." ;;
-    2*) fail "The admin account is locked out after too many attempts. Wait and try again." ;;
-    3*) fail "This admin uses two-factor authentication. Run again and use an API token instead." ;;
-    *) fail "Login failed: wrong username or password, or this Mac is not in the admin's trusted hosts." ;;
+  STATUS=$(printf '%s' "$ANSWER" | sed -n 's/.*"status_message" *: *"\([A-Z_]*\)".*/\1/p')
+  ERROR=$(printf '%s' "$ANSWER" | sed -n 's/.*"error_message" *: *"\([A-Z_]*\)".*/\1/p')
+  if [ "$STATUS" = "LOGIN_ACCEPT_POST_LOGIN_DISCLAIMER" ]; then
+    ANSWER=$(cd "$WORK" && curl -sS $K --max-time 60 -b cookies -c cookies -H "Content-Type: application/json" \
+      --data '{"ack_post_disclaimer":true}' "https://$HOST_/api/v2/authentication")
+    STATUS=$(printf '%s' "$ANSWER" | sed -n 's/.*"status_message" *: *"\([A-Z_]*\)".*/\1/p')
+  fi
+  LOGIN_STYLE=new
+  if [ -z "$STATUS" ]; then
+    # No JSON answer: an older FortiOS without the new login API
+    LOGIN_STYLE=old
+    ANSWER=$(cd "$WORK" && curl -sS $K --max-time 60 -b cookies -c cookies --data "ajax=1" \
+      --data-urlencode "username=$FGT_USER" --data-urlencode "secretkey@pw" "https://$HOST_/logincheck") \
+      || fail "Could not connect to $HOST_. If it uses a self-signed certificate, run again with --insecure."
+    case "$ANSWER" in
+      1*) STATUS=LOGIN_SUCCESS ;;
+      2*) STATUS=LOGIN_FAILED; ERROR=LOCKED_OUT ;;
+      3*) STATUS=LOGIN_TFA ;;
+      *) STATUS=LOGIN_FAILED ;;
+    esac
+  fi
+  rm -f "$WORK/pw" "$WORK/login.json"
+  case "$STATUS" in
+    LOGIN_SUCCESS) ;;
+    LOGIN_TFA) fail "This admin uses two-factor authentication. Run again and use an API token instead." ;;
+    LOGIN_CHANGE_PWD_NEEDED) fail "The FortiGate wants a new password for $FGT_USER. Log in to the web GUI once and change it, then run again." ;;
+    *) [ "$ERROR" = "LOCKED_OUT" ] && fail "The admin account is locked out after too many attempts. Wait and try again."
+       fail "Login failed: wrong username or password, or this Mac is not in the admin's trusted hosts. ($STATUS${ERROR:+ / $ERROR})" ;;
   esac
-  printf 'X-CSRFTOKEN: %s\n' "$CSRF" > "$WORK/auth"
+  CSRF=$(awk -F'\t' '$6 ~ /^ccsrf_?token/ && $7 != "" && $7 != "\"\"" {print $7}' "$JAR" | tail -1 | tr -d '"')
+  if [ -n "$CSRF" ]; then printf 'X-CSRFTOKEN: %s\n' "$CSRF" > "$WORK/auth"; else : > "$WORK/auth"; fi
 else
   printf 'Authorization: Bearer %s\n' "$TOKEN" > "$WORK/auth"
 fi
@@ -118,7 +145,11 @@ unset TOKEN
 
 logout() {
   [ -n "$FGT_USER" ] || return 0
-  curl -sS $K --max-time 20 -b "$JAR" -H @"$WORK/auth" -X POST -o /dev/null "https://$HOST_/logout" 2>/dev/null
+  if [ "${LOGIN_STYLE:-}" = new ]; then
+    curl -sS $K --max-time 20 -b "$JAR" -H @"$WORK/auth" -X DELETE -o /dev/null "https://$HOST_/api/v2/authentication" 2>/dev/null
+  else
+    curl -sS $K --max-time 20 -b "$JAR" -H @"$WORK/auth" -X POST -o /dev/null "https://$HOST_/logout" 2>/dev/null
+  fi
   return 0
 }
 

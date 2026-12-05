@@ -163,34 +163,80 @@ function Get-Fgt([string]$path, [string]$method = "GET", [string]$body = $null, 
     }
 }
 
-function Connect-Fgt {
-    # Same login as the web GUI: /logincheck returns a session cookie and a CSRF token
-    $script:ws = New-Object Microsoft.PowerShell.Commands.WebRequestSession
-    $body = "ajax=1&username=" + [Uri]::EscapeDataString($User) + "&secretkey=" + [Uri]::EscapeDataString($password)
-    $p = @{ Uri = "https://$FgtHost/logincheck"; Method = "POST"; Body = $body; WebSession = $script:ws
-            ContentType = "application/x-www-form-urlencoded"; TimeoutSec = 60 } + $extra
-    try { $r = Invoke-WebRequest @p } catch {
+function Send-Login([string]$path, [string]$body, [string]$type) {
+    # Returns @{ Code = <http status>; Body = <text> }, also for 4xx answers
+    $p = @{ Uri = "https://$FgtHost$path"; Method = "POST"; Body = $body; WebSession = $script:ws
+            ContentType = $type; TimeoutSec = 60 } + $extra
+    try {
+        $r = Invoke-WebRequest @p
+        return @{ Code = [int]$r.StatusCode; Body = "$($r.Content)" }
+    } catch {
+        $resp = $_.Exception.Response
+        if ($resp) {
+            $text = "$($_.ErrorDetails.Message)"
+            if (-not $text) {
+                try { $text = (New-Object IO.StreamReader($resp.GetResponseStream())).ReadToEnd() } catch {}
+            }
+            return @{ Code = [int]$resp.StatusCode; Body = $text }
+        }
         $m = $_.Exception.Message
         if ($m -match "trust relationship|certificate|SSL") {
             Stop-Collector "The certificate could not be verified. Run again and answer y to the self-signed question (or use -Insecure)."
         }
         Stop-Collector "Could not log in to ${FgtHost}: $m. Check the web GUI port (give it as host:port) and that https is allowed on the interface."
     }
-    $answer = "$($r.Content)".Trim()
-    $csrf = $script:ws.Cookies.GetCookies("https://$FgtHost") | Where-Object { $_.Name -like "ccsrftoken*" } | Select-Object -First 1
-    if (-not $answer.StartsWith("1") -or -not $csrf) {
-        if ($answer.StartsWith("2")) { Stop-Collector "The admin account is locked out after too many attempts. Wait and try again." }
-        if ($answer.StartsWith("3") -or $answer -match "token|two-factor") {
-            Stop-Collector "This admin uses two-factor authentication. Run again and use an API token instead."
-        }
-        Stop-Collector "Login failed: wrong username or password, or this PC is not in the admin's trusted hosts."
+}
+
+function Get-Csrf {
+    $c = $script:ws.Cookies.GetCookies("https://$FgtHost") |
+        Where-Object { ($_.Name -like "ccsrf_token*" -or $_.Name -like "ccsrftoken*") -and $_.Value.Trim('"') } |
+        Select-Object -First 1
+    if ($c) { $script:auth = @{ "X-CSRFTOKEN" = $c.Value.Trim('"') } } else { $script:auth = @{} }
+}
+
+function Connect-Fgt {
+    # Same login as the web GUI. FortiOS 7.6 and later: POST /api/v2/authentication with JSON.
+    # Older versions: POST /logincheck with a form. Both give a session cookie and a CSRF token.
+    $script:ws = New-Object Microsoft.PowerShell.Commands.WebRequestSession
+    $script:loginStyle = "new"
+    $json = @{ username = $User; password = $password; ack_pre_disclaimer = $true } | ConvertTo-Json -Compress
+    $r = Send-Login "/api/v2/authentication" $json "application/json"
+    $msg = $null; $err = $null
+    try { $o = $r.Body | ConvertFrom-Json; $msg = $o.status_message; $err = $o.error_message } catch {}
+    if ($msg -eq "LOGIN_ACCEPT_POST_LOGIN_DISCLAIMER") {
+        $r = Send-Login "/api/v2/authentication" '{"ack_post_disclaimer":true}' "application/json"
+        try { $o = $r.Body | ConvertFrom-Json; $msg = $o.status_message; $err = $o.error_message } catch {}
     }
-    $script:auth = @{ "X-CSRFTOKEN" = $csrf.Value.Trim('"') }
+    if (-not $msg) {
+        # No JSON answer: an older FortiOS without the new login API
+        $script:loginStyle = "old"
+        $body = "ajax=1&username=" + [Uri]::EscapeDataString($User) + "&secretkey=" + [Uri]::EscapeDataString($password)
+        $r = Send-Login "/logincheck" $body "application/x-www-form-urlencoded"
+        $a = $r.Body.Trim()
+        if ($a.StartsWith("1")) { $msg = "LOGIN_SUCCESS" }
+        elseif ($a.StartsWith("2")) { $msg = "LOGIN_FAILED"; $err = "LOCKED_OUT" }
+        elseif ($a.StartsWith("3")) { $msg = "LOGIN_TFA" }
+        else { $msg = "LOGIN_FAILED" }
+    }
+    switch ($msg) {
+        "LOGIN_SUCCESS" { Get-Csrf; return }
+        "LOGIN_TFA" { Stop-Collector "This admin uses two-factor authentication. Run again and use an API token instead." }
+        "LOGIN_CHANGE_PWD_NEEDED" { Stop-Collector "The FortiGate wants a new password for $User. Log in to the web GUI once and change it, then run again." }
+    }
+    if ($err -eq "LOCKED_OUT") { Stop-Collector "The admin account is locked out after too many attempts. Wait and try again." }
+    if ($err -eq "FORBIDDEN") { Stop-Collector "The FortiGate does not allow $User to log in from this PC (trusted hosts)." }
+    Stop-Collector "Login failed: wrong username or password, or this PC is not in the admin's trusted hosts. ($msg$(if ($err) { " / $err" }))"
 }
 
 function Disconnect-Fgt {
     if (-not $script:ws) { return }
-    try { [void](Invoke-WebRequest -Uri "https://$FgtHost/logout" -Method POST -WebSession $script:ws -Headers $script:auth -TimeoutSec 20 @extra) } catch {}
+    try {
+        if ($script:loginStyle -eq "new") {
+            [void](Invoke-WebRequest -Uri "https://$FgtHost/api/v2/authentication" -Method DELETE -WebSession $script:ws -Headers $script:auth -TimeoutSec 20 @extra)
+        } else {
+            [void](Invoke-WebRequest -Uri "https://$FgtHost/logout" -Method POST -WebSession $script:ws -Headers $script:auth -TimeoutSec 20 @extra)
+        }
+    } catch {}
     $script:ws = $null
 }
 

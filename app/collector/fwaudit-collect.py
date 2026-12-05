@@ -81,29 +81,64 @@ class Fgt:
                                                   urllib.request.HTTPCookieProcessor(self.jar))
         self.session = False
 
-    def login(self, user, password):
-        body = urllib.parse.urlencode({"ajax": "1", "username": user, "secretkey": password}).encode()
-        req = urllib.request.Request(f"https://{self.host}/logincheck", data=body, method="POST")
+    def _post_login(self, path, body, ctype):
+        """POST that also returns the body of 4xx answers."""
+        req = urllib.request.Request(f"https://{self.host}{path}", data=body, method="POST",
+                                     headers={"Content-Type": ctype})
         try:
             with self.opener.open(req, timeout=60) as r:
-                answer = r.read().decode(errors="replace").strip()
+                return r.read().decode(errors="replace").strip()
+        except urllib.error.HTTPError as e:
+            return e.read().decode(errors="replace").strip()
         except urllib.error.URLError as e:
             self._conn_error(e)
-        csrf = next((c.value.strip('"') for c in self.jar if c.name.startswith("ccsrftoken")), None)
-        if answer.startswith("1") and csrf:
-            self.headers["X-CSRFTOKEN"] = csrf
+
+    def login(self, user, password):
+        """Same login as the web GUI. FortiOS 7.6 and later: POST /api/v2/authentication with JSON.
+        Older versions: POST /logincheck with a form. Both give a session cookie and a CSRF token."""
+        self.style = "new"
+
+        def status(text):
+            try:
+                d = json.loads(text)
+                return d.get("status_message"), d.get("error_message")
+            except (ValueError, AttributeError):
+                return None, None
+        ans = self._post_login("/api/v2/authentication", json.dumps(
+            {"username": user, "password": password, "ack_pre_disclaimer": True}).encode(), "application/json")
+        msg, err = status(ans)
+        if msg == "LOGIN_ACCEPT_POST_LOGIN_DISCLAIMER":
+            msg, err = status(self._post_login("/api/v2/authentication", b'{"ack_post_disclaimer":true}',
+                                               "application/json"))
+        if not msg:  # no JSON answer: an older FortiOS without the new login API
+            self.style = "old"
+            ans = self._post_login("/logincheck", urllib.parse.urlencode(
+                {"ajax": "1", "username": user, "secretkey": password}).encode(), "application/x-www-form-urlencoded")
+            msg, err = {"1": ("LOGIN_SUCCESS", None), "2": ("LOGIN_FAILED", "LOCKED_OUT"),
+                        "3": ("LOGIN_TFA", None)}.get(ans[:1], ("LOGIN_FAILED", None))
+        if msg == "LOGIN_SUCCESS":
+            csrf = next((c.value.strip('"') for c in self.jar
+                         if c.name.startswith(("ccsrf_token", "ccsrftoken")) and c.value.strip('"')), None)
+            if csrf:
+                self.headers["X-CSRFTOKEN"] = csrf
             self.session = True
             return
-        if answer.startswith("2"):
-            sys.exit("The admin account is locked out after too many attempts. Wait and try again.")
-        if answer.startswith("3"):
+        if msg == "LOGIN_TFA":
             sys.exit("This admin uses two-factor authentication. Run again and use an API token instead.")
-        sys.exit("Login failed: wrong username or password, or this machine is not in the admin's trusted hosts.")
+        if msg == "LOGIN_CHANGE_PWD_NEEDED":
+            sys.exit(f"The FortiGate wants a new password for {user}. Log in to the web GUI once and change it, "
+                     "then run again.")
+        if err == "LOCKED_OUT":
+            sys.exit("The admin account is locked out after too many attempts. Wait and try again.")
+        sys.exit("Login failed: wrong username or password, or this machine is not in the admin's trusted hosts. "
+                 f"({msg}{' / ' + err if err else ''})")
 
     def logout(self):
         if self.session:
+            path, method = (("/api/v2/authentication", "DELETE") if getattr(self, "style", "old") == "new"
+                            else ("/logout", "POST"))
             try:
-                self.opener.open(urllib.request.Request(f"https://{self.host}/logout", data=b"", method="POST",
+                self.opener.open(urllib.request.Request(f"https://{self.host}{path}", data=b"", method=method,
                                                         headers=self.headers), timeout=20).close()
             except (urllib.error.URLError, OSError):
                 pass

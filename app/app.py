@@ -23,7 +23,7 @@ from fortiparse import ParseError
 from hitcounts import HitError, parse_hits
 from nis2 import AREAS, SEV_LABEL, SEVERITIES
 
-VERSION = "1.2.2"
+VERSION = "1.3.0"
 STORE_TTL = int(os.environ.get("STORE_TTL", "3600"))
 MAX_UPLOAD = 15 * 1024 * 1024
 DATA_DIR = os.environ.get("DATA_DIR", "/data")
@@ -137,7 +137,7 @@ def check_csrf():
 
 app.jinja_env.globals.update(csrf_token=csrf_token, BRAND=BRAND, SEV_LABEL=SEV_LABEL, AREAS=AREAS,
                              VERSION=VERSION, SEVERITIES=SEVERITIES, MODE_LABEL=remediate.MODE_LABEL,
-                             STATUS_LABEL=STATUS_LABEL, OUTPUTS=OUTPUTS)
+                             STATUS_LABEL=STATUS_LABEL, OUTPUTS=OUTPUTS, sentences=ai.sentences)
 
 
 @app.after_request

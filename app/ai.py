@@ -138,13 +138,25 @@ def prompt(ctx, findings):
         "networks, policies that can be consolidated, server networks with free internet access, missing "
         "local-in policy, missing geo-blocking of published services, SD-WAN, ZTNA opportunities). Do not "
         "repeat the existing findings.\n"
-        "3. Prioritise the 5-8 most important actions overall, justified by risk.\n"
+        "3. Pick the TOP 5 actions overall (exactly 5, most important first), justified by risk. Each one is "
+        "a concrete action a consultant can carry out, not a general principle.\n"
         f"4. Assess NIS2 Article 21(2) ({areas}) based on what the configuration can show. "
         "Status: ok, partial, missing or cannot_assess.\n"
-        "5. Write a short management summary (3-5 sentences, no technical jargon).\n\n"
+        "5. Write a management summary for a non-technical manager.\n\n"
+        "Writing rules (strict, the text is shown directly in a customer report):\n"
+        "- management_summary: 3 to 5 short sentences, at most 90 words in total. State the overall "
+        "condition, the biggest risk and what to do first. No jargon, no lists.\n"
+        "- architecture: 2 to 4 short sentences, at most 70 words.\n"
+        "- top5 title: an imperative action, at most 10 words (e.g. \"Remove the SSH publication to the "
+        "internet\"). why: one sentence, at most 25 words. how: one or two sentences, at most 40 words.\n"
+        "- additional_findings: at most 6 items. detail and recommendation: one sentence each.\n"
+        "- quick_wins: at most 5 items, each at most 15 words.\n"
+        "- nis2 comment: at most 20 words.\n"
+        "- Never include your reasoning, drafts, notes about these rules, word counts or remarks about JSON. "
+        "Write only the final text inside the JSON values.\n\n"
         "Answer ONLY with one JSON object of the form:\n"
-        '{"management_summary":"...","architecture":"short technical description of the design",'
-        '"priorities":[{"title":"...","why":"...","how":"...","effort":"low|medium|high","nis2":["i"],'
+        '{"management_summary":"...","architecture":"...",'
+        '"top5":[{"title":"...","why":"...","how":"...","effort":"low|medium|high","nis2":["i"],'
         '"related":["FW-001"]}],'
         '"additional_findings":[{"title":"...","severity":"critical|high|medium|low","detail":"...",'
         '"recommendation":"...","cli":"FortiOS CLI or empty string"}],'
@@ -217,29 +229,75 @@ def parse_json(text):
     raise AIError("The AI answer was not valid JSON. Try again or choose another model.")
 
 
+# Sentences where the model talks about its own output instead of the firewall ("Now producing the final JSON")
+_META = re.compile(
+    r"\b(json|internal reasoning|reasoning|sentence count|word count|\d+\s*-\s*\d+\s+sentences?|"
+    r"this (text|summary|section) (is|will|was)|summary field|end of summary|final answer|as an ai|"
+    r"the above is|truncated|here is the|i will|i have|let me|now producing|requirement(s)? above)\b", re.I)
+_SENT = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9\"'(])")
+
+
+def sentences(text):
+    text = re.sub(r"\s+", " ", text or "").strip()
+    return [x.strip() for x in _SENT.split(text) if x.strip()] if text else []
+
+
+def tidy(text, max_sentences, max_chars):
+    """Keep the first real sentences, drop the model's remarks about itself, and cap the length."""
+    keep = [x for x in sentences(text) if not _META.search(x)][:max_sentences]
+    out = " ".join(keep)
+    if len(out) > max_chars:
+        cut = out[:max_chars].rsplit(" ", 1)[0].rstrip(",;:")
+        out = cut + "…"
+    return out
+
+
+def short(text, max_chars):
+    text = re.sub(r"\s+", " ", text or "").strip()
+    if _META.search(text) and len(sentences(text)) > 1:
+        text = tidy(text, 3, max_chars)
+    return text if len(text) <= max_chars else text[:max_chars].rsplit(" ", 1)[0].rstrip(",;:.") + "…"
+
+
+EFFORT = {"low": "low", "lav": "low", "medium": "medium", "middel": "medium", "moderate": "medium",
+          "high": "high", "høj": "high"}
+
+
 def clean(res):
-    """Make sure the structure is always as expected, so the template does not fail."""
+    """Make the AI answer short and readable, and always shaped as the template expects."""
     def s(v):
         return v if isinstance(v, str) else ("" if v is None else str(v))
 
     def lst(v):
         return v if isinstance(v, list) else []
     sev_ok = {"critical", "high", "medium", "low"}
+    top = lst(res.get("top5")) or lst(res.get("priorities")) or lst(res.get("top_5"))
+    top5 = []
+    for p in top:
+        if not isinstance(p, dict) or not s(p.get("title")).strip():
+            continue
+        top5.append({"title": short(s(p.get("title")), 90), "why": short(s(p.get("why")), 220),
+                     "how": short(s(p.get("how")), 320),
+                     "effort": EFFORT.get(s(p.get("effort")).strip().lower(), ""),
+                     "nis2": [s(x).strip("() ").lower()[:1] for x in lst(p.get("nis2")) if s(x).strip()][:4],
+                     "related": [s(x) for x in lst(p.get("related")) if re.match(r"^[A-Z]{2,4}-\d{3}$", s(x))][:4]})
+        if len(top5) == 5:
+            break
     return {
-        "management_summary": s(res.get("management_summary")),
-        "architecture": s(res.get("architecture")),
-        "priorities": [{"title": s(p.get("title")), "why": s(p.get("why")), "how": s(p.get("how")),
-                        "effort": s(p.get("effort")), "nis2": [s(x) for x in lst(p.get("nis2"))],
-                        "related": [s(x) for x in lst(p.get("related"))]}
-                       for p in lst(res.get("priorities")) if isinstance(p, dict)][:10],
-        "additional_findings": [{"title": s(p.get("title")), "severity": s(p.get("severity")).lower()
+        "management_summary": tidy(s(res.get("management_summary")), 5, 700),
+        "architecture": tidy(s(res.get("architecture")), 4, 500),
+        "top5": top5,
+        "additional_findings": [{"title": short(s(p.get("title")), 100),
+                                 "severity": s(p.get("severity")).lower()
                                  if s(p.get("severity")).lower() in sev_ok else "medium",
-                                 "detail": s(p.get("detail")), "recommendation": s(p.get("recommendation")),
-                                 "cli": s(p.get("cli"))}
-                                for p in lst(res.get("additional_findings")) if isinstance(p, dict)][:15],
+                                 "detail": short(s(p.get("detail")), 300),
+                                 "recommendation": short(s(p.get("recommendation")), 300),
+                                 "cli": s(p.get("cli"))[:3000]}
+                                for p in lst(res.get("additional_findings"))
+                                if isinstance(p, dict) and s(p.get("title")).strip()][:6],
         "nis2": [{"area": s(p.get("area")).strip("() ").lower()[:1], "status": s(p.get("status")),
-                  "comment": s(p.get("comment"))} for p in lst(res.get("nis2")) if isinstance(p, dict)],
-        "quick_wins": [s(x) for x in lst(res.get("quick_wins"))][:10],
+                  "comment": short(s(p.get("comment")), 160)} for p in lst(res.get("nis2")) if isinstance(p, dict)],
+        "quick_wins": [short(s(x), 140) for x in lst(res.get("quick_wins")) if s(x).strip()][:5],
     }
 
 

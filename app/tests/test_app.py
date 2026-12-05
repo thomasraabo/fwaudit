@@ -176,7 +176,9 @@ def test_ai_endpoint(c, monkeypatch):
     assert r.status_code == 502 and "OpenRouter key" in r.json["error"]
 
     def fake(audit, key, model, fallback, strict=False):
-        return {"management_summary": "Management should act now.", "architecture": "", "priorities": [],
+        return {"management_summary": "Management should act now.", "architecture": "",
+                "top5": [{"title": "Remove the SSH publication", "why": "Exposed.", "how": "Delete the VIP.",
+                          "effort": "low", "nis2": ["i"], "related": ["FW-013"]}],
                 "additional_findings": [{"title": "Missing segmentation", "severity": "high", "detail": "d",
                                          "recommendation": "r", "cli": "config firewall policy"}],
                 "nis2": [{"area": "j", "status": "missing", "comment": "No MFA"}], "quick_wins": [],
@@ -187,6 +189,9 @@ def test_ai_endpoint(c, monkeypatch):
     assert r.status_code == 200
     t = c.get(f"/r/{rid}").text
     assert "Management should act now." in t and "Missing segmentation" in t and "No MFA" in t
+    assert "Top 5 actions" in t and "Remove the SSH publication" in t and "Low effort" in t
+    e = c.post(f"/r/{rid}/export/report", data=_form(c, rid)).get_data(as_text=True)
+    assert "Top 5 actions" in e and "Remove the SSH publication" in e
 
 
 def test_settings_requires_login_and_csrf(c, monkeypatch):
