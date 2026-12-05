@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="da">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>{% block title %}fwaudit{% endblock %}</title>
+{% if css %}<style>{{ css|safe }}</style>{% else %}<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">{% endif %}
+</head>
+<body class="{% block bodyclass %}{% endblock %}">
+<header class="top">
+  <a class="brand" href="{{ '#' if export else url_for('index') }}"><span class="logo">fw</span>audit</a>
+  <span class="tag">FortiGate sikkerhed og NIS2</span>
+  {% if not export %}<nav><a href="{{ url_for('index') }}">Ny audit</a><a href="{{ url_for('settings_page') }}">Indstillinger</a></nav>{% endif %}
+</header>
+<main>{% block main %}{% endblock %}</main>
+<footer class="foot">fwaudit {{ VERSION }}{% block footextra %} · Konfigurationer gemmes ikke. De ligger kun i hukommelsen og slettes automatisk.{% endblock %}</footer>
+{% if not export %}<script src="{{ url_for('static', filename='app.js') }}"></script>{% endif %}
+</body>
+</html>

@@ -1,0 +1,17 @@
+# Kopieres til /srv/caddy/sites/fwaudit.caddy på serveren
+fwaudit.kloevevej46.dk {
+	encode zstd gzip
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Robots-Tag "noindex, nofollow"
+		-Server
+	}
+	request_body {
+		max_size 40MB
+	}
+	reverse_proxy fwaudit-web:8000 {
+		transport http {
+			read_timeout 310s
+		}
+	}
+}

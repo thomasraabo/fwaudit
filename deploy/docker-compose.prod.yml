@@ -1,0 +1,17 @@
+# Produktion på serveren, bag den fælles Caddy (/srv/caddy, se madplan-repoet deploy/caddy).
+# Sæt i .env på serveren:  COMPOSE_FILE=docker-compose.yml:deploy/docker-compose.prod.yml
+services:
+  web:
+    ports: !reset []          # kun via Caddy, ingen port direkte på serveren
+    environment:
+      BEHIND_PROXY: "1"
+      COOKIE_SECURE: "1"
+    networks:
+      default:
+      proxy:
+        aliases: [fwaudit-web]
+
+networks:
+  proxy:
+    external: true
+    name: proxy

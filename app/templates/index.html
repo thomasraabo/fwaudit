@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block main %}
+<section class="hero">
+  <h1>Firewall-audit på 5 minutter</h1>
+  <p>Upload en FortiGate- eller FortiManager-konfiguration (CLI-format). Du får en rapport med fund, prioriteret
+    efter risiko, koblet til NIS2 og Fortinets best practice, plus et ændringsscript med rollback og en rettet config.</p>
+</section>
+{% if error %}<div class="alert err">{{ error }}</div>{% endif %}
+<form class="card upload" method="post" action="{{ url_for('upload') }}" enctype="multipart/form-data">
+  <div class="drop" id="drop">
+    <input type="file" name="config" id="config" accept=".conf,.cfg,.txt,.log">
+    <label for="config"><strong>Vælg config-fil</strong> eller træk den herind</label>
+    <div class="hint" id="fname">FortiGate backup (.conf) eller FortiManager CLI-eksport. Multi-VDOM understøttes.</div>
+  </div>
+  <div class="grid2">
+    <label>Kunde<input name="customer" maxlength="120" placeholder="Fx Kunde A/S"></label>
+    <label>Konsulent<input name="consultant" maxlength="120" placeholder="Dit navn"></label>
+  </div>
+  <details class="more">
+    <summary>Valgfrit: hitcounts og sammenligning</summary>
+    <label>Hitcounts fra FortiGate (JSON)
+      <input type="file" name="hits" accept=".json">
+      <span class="hint">Output fra <code>GET /api/v2/monitor/firewall/policy?global=1</code>. Finder regler, der aldrig bruges.
+        Tællerne nulstilles ved genstart.</span></label>
+    <label>Forrige config (til før/efter)
+      <input type="file" name="previous" accept=".conf,.cfg,.txt">
+      <span class="hint">Viser hvad der er rettet, og hvad der er nyt siden sidste audit.</span></label>
+  </details>
+  <button class="btn primary big" type="submit">Lav audit</button>
+</form>
+<section class="cols3">
+  <div class="card"><h3>Hent direkte fra firewallen</h3>
+    <p>Kør collector-scriptet på din egen maskine på kundens net. Det henter config og hitcounts med et read-only
+      API-token og sender dem hertil. Tokenet forlader aldrig din maskine.</p>
+    <pre class="code">python3 fwaudit-collect.py --host 10.0.0.1 --customer "Kunde A/S"</pre>
+    <a class="btn" href="{{ url_for('collector') }}">Hent fwaudit-collect.py</a></div>
+  <div class="card"><h3>Fortrolighed</h3>
+    <p>Intet gemmes på disk. Rapporten ligger i hukommelsen i {{ ttl }} minutter. Hemmeligheder (PSK, adgangskoder,
+      certifikater) vises aldrig.</p>
+    <p>AI-analysen er frivillig og får kun et anonymiseret overblik: ingen hemmeligheder, offentlige IP'er
+      erstattet, kommentarer og hostnavne fjernet. Gratis AI-modeller logger input hos udbyderen.</p></div>
+  <div class="card"><h3>Output til konsulenten</h3>
+    <ul><li>Kunderapport (HTML/PDF) med ledelsesresumé</li><li>Ændringsscript og rollback</li><li>Rettet fuld config</li>
+      <li>Change plan til CAB</li><li>CSV til tickets, JSON til arkiv</li><li>Status og begrundelse pr. fund</li></ul></div>
+</section>
+{% endblock %}

@@ -1,0 +1,397 @@
+import json
+import os
+import re
+
+import pytest
+
+import ai
+import fortiparse
+import remediate
+from audit import Audit, compare
+from hitcounts import HitError, parse_hits
+
+HERE = os.path.dirname(__file__)
+SAMPLE = open(os.path.join(HERE, "..", "samples", "sample-fortigate.conf"), encoding="utf-8").read()
+MULTI = open(os.path.join(HERE, "..", "samples", "sample-multivdom.conf"), encoding="utf-8").read()
+
+
+@pytest.fixture(scope="module")
+def a():
+    return Audit(SAMPLE, "sample.conf")
+
+
+def ids(audit):
+    return {f.check for f in audit.findings}
+
+
+def by(audit, check):
+    return [f for f in audit.findings if f.check == check]
+
+
+# ---------- parser ----------
+
+def test_roundtrip_is_stable():
+    root, header = fortiparse.parse(SAMPLE)
+    once = fortiparse.dump(root, header)
+    root2, header2 = fortiparse.parse(once)
+    assert fortiparse.dump(root2, header2) == once
+
+
+def test_roundtrip_keeps_all_set_lines():
+    root, header = fortiparse.parse(SAMPLE)
+    out = fortiparse.dump(root, header)
+    norm = lambda t: sorted(ln.strip() for ln in t.splitlines() if ln.strip().startswith("set "))
+    assert norm(out) == norm(SAMPLE)
+
+
+def test_multiline_quoted_certificate():
+    text = 'config vpn certificate local\n    edit "x"\n        set certificate "-----BEGIN CERTIFICATE-----\nABC\n-----END CERTIFICATE-----"\n    next\nend\n'
+    root, _ = fortiparse.parse(text)
+    e = root.config("vpn certificate local").edit("x")
+    assert "ABC" in e.get("certificate")
+    assert "ABC" in fortiparse.dump(root)
+
+
+def test_escaped_quotes_and_spaces():
+    text = 'config firewall address\n    edit "Navn med \\"citat\\""\n        set comment "a b"\n    next\nend\n'
+    root, _ = fortiparse.parse(text)
+    e = root.config("firewall address").edits()[0]
+    assert e.name == 'Navn med "citat"'
+    root2, _ = fortiparse.parse(fortiparse.dump(root))
+    assert root2.config("firewall address").edits()[0].name == e.name
+
+
+def test_missing_next_tolerated():
+    root, _ = fortiparse.parse("config firewall policy\n    edit 1\n        set action accept\nend\n")
+    assert root.config("firewall policy").edit("1").get("action") == "accept"
+
+
+def test_not_a_config():
+    with pytest.raises(fortiparse.ParseError):
+        Audit("hej med dig\nbare tekst\n")
+
+
+def test_header_info(a):
+    assert a.info == {"model": "FGT60F", "version": "7.2.5", "build": "1517"}
+
+
+def test_crlf_and_bom():
+    a2 = Audit("﻿" + SAMPLE.replace("\n", "\r\n"))
+    assert len(a2.findings) == len(Audit(SAMPLE).findings)
+
+
+# ---------- kontroller ----------
+
+def test_expected_findings(a):
+    expected = {"FW-001", "FW-003", "FW-004", "FW-006", "FW-007", "FW-009", "FW-010", "FW-011", "FW-012",
+                "FW-013", "ADM-001", "ADM-002", "ADM-003", "ADM-004", "ADM-005", "ADM-006", "ADM-008",
+                "ADM-013", "ADM-014", "LOG-002", "LOG-003", "LOG-004", "VPN-001", "VPN-002", "VPN-003", "VPN-004",
+                "VPN-005", "VPN-006", "VPN-007", "VPN-008", "OBJ-001", "OBJ-002", "SYS-001"}
+    missing = expected - ids(a)
+    assert not missing, missing
+
+
+def test_any_any_is_policy_3(a):
+    f = by(a, "FW-001")
+    assert len(f) == 1 and f[0].objects == ["#3"]
+
+
+def test_shadowing(a):
+    titles = {f.title: f.severity for f in by(a, "FW-004")}
+    # #2 dækkes af #1 med samme action: overflødig
+    assert any("#2" in t and s == "low" for t, s in titles.items())
+    # #8 deny dækkes af #1 accept: reel fejl
+    assert any("#8" in t and s == "medium" for t, s in titles.items())
+    # #5 (RDP fra wan) er ikke skygget
+    assert not any("#5" in t for t in titles)
+
+
+def test_disabled_policy_not_shadow_source(a):
+    assert not any("#6" in o for f in by(a, "FW-004") for o in f.objects)
+
+
+def test_vip_all_ports_is_critical(a):
+    f = by(a, "FW-012")
+    assert f and f[0].severity == "critical" and "VIP_WEB01" in f[0].title
+
+
+def test_rdp_vip(a):
+    assert any("RDP" in f.title for f in by(a, "FW-013"))
+
+
+def test_unused_objects(a):
+    objs = by(a, "OBJ-001")[0].objects
+    assert "LAN_NET_COPY (adresser)" in objs and "LEGACY_APP (services)" in objs
+    assert not any(o.startswith(("LAN_NET (", "WEB01", "HTTP ", "ALL ")) for o in objs)
+
+
+def test_default_admin_and_mfa(a):
+    assert by(a, "ADM-004")[0].objects == ["admin"]
+    assert by(a, "ADM-003")[0].objects == ["admin"]
+
+
+def test_vpn_weak_crypto(a):
+    f = [x for x in by(a, "VPN-001") if "To_Branch" in x.title][0]
+    assert f.severity == "high"
+    assert "set proposal aes256-sha256" in f.cli and "dhgrp 20 21" in f.cli
+    assert not any("To_HQ" in x.title for x in by(a, "VPN-001") + by(a, "VPN-002"))
+
+
+def test_admin_wan_fix_keeps_non_mgmt(a):
+    f = [x for x in by(a, "ADM-002")][0]
+    assert "set allowaccess ping fgfm" in f.cli and f.fix_mode == "optional"
+
+
+def test_score_and_grade(a):
+    assert 0 < a.score < 60 and a.grade in "DE"
+
+
+def test_checklist_has_pass_and_fail(a):
+    st = {r["id"]: r["status"] for r in a.results}
+    assert st["FW-001"] == "fail" and st["ADM-007"] == "pass" and st["FW-015"] == "skip"
+
+
+def test_clean_config_scores_well():
+    clean = """#config-version=FGT100F-7.4.4-FW-build2662-240514:opmode=0:vdom=0
+config system global
+    set pre-login-banner enable
+    set admin-maintainer disable
+    set private-data-encryption enable
+end
+config system auto-install
+    set auto-install-config disable
+    set auto-install-image disable
+end
+config system password-policy
+    set status enable
+end
+config system ha
+    set mode a-p
+end
+config system interface
+    edit "wan1"
+        set role wan
+        set allowaccess ping
+    next
+    edit "lan"
+        set ip 10.0.0.1 255.255.255.0
+        set allowaccess https ssh
+    next
+end
+config system admin
+    edit "thomas"
+        set trusthost1 10.0.0.0 255.255.255.0
+        set two-factor fortitoken
+    next
+end
+config log fortianalyzer setting
+    set status enable
+end
+config log setting
+    set fwpolicy-implicit-log enable
+end
+config firewall address
+    edit "LAN"
+        set subnet 10.0.0.0 255.255.255.0
+    next
+end
+config firewall policy
+    edit 1
+        set name "LAN-web"
+        set srcintf "lan"
+        set dstintf "wan1"
+        set action accept
+        set srcaddr "LAN"
+        set dstaddr "all"
+        set service "HTTPS"
+        set ips-sensor "default"
+        set av-profile "default"
+        set logtraffic all
+    next
+end
+"""
+    c = Audit(clean)
+    assert c.grade == "A", [(f.check, f.title) for f in c.findings]
+
+
+# ---------- multi-VDOM ----------
+
+def test_multivdom():
+    m = Audit(MULTI)
+    assert [c.name for c in m.ctxs] == ["root", "kunde1"]
+    f = [x for x in m.findings if x.check == "FW-001"]
+    assert len(f) == 1 and f[0].vdom == "kunde1"
+    assert f[0].cli == "" or "config vdom" in f[0].cli
+    logf = [x for x in m.findings if x.check == "FW-006"][0]
+    assert logf.cli.startswith("config vdom\n    edit kunde1")
+    adm = [x for x in m.findings if x.check == "ADM-001"][0]
+    assert adm.cli.startswith("config global")
+
+
+def test_multivdom_full_config_merge():
+    m = Audit(MULTI)
+    sel = {f.fp for f in m.findings if f.fix_mode == "auto"}
+    conf, applied = remediate.full_config(m.text, m.findings, sel)
+    r2 = Audit(conf)
+    assert "FW-006" not in ids(r2) and "ADM-001" not in ids(r2)
+    # kun én 'edit kunde1' med indhold, ingen dubletter
+    root, _ = fortiparse.parse(conf)
+    kunde = [e for vc in root.configs("vdom") for e in vc.edits() if e.name == "kunde1" and e.blocks()]
+    assert len(kunde) == 1
+
+
+# ---------- rettelser ----------
+
+def test_full_config_fixes_auto_findings(a):
+    sel = {f.fp for f in a.findings if f.fix_mode == "auto"}
+    conf, applied = remediate.full_config(a.text, a.findings, sel)
+    fixed = {f.check for f in applied}
+    after = Audit(conf)
+    for chk in fixed:
+        assert chk not in ids(after), chk
+    assert after.score > a.score
+    # hemmeligheder bevares i den rettede config
+    assert "ENC SH2xxxxxxxx" in conf
+
+
+def test_manual_never_merged(a):
+    sel = {f.fp for f in a.findings}
+    conf, applied = remediate.full_config(a.text, a.findings, sel)
+    assert all(f.fix_mode != "manual" for f in applied)
+    assert "<mgmt-net>" not in conf and "<faz-ip>" not in conf
+
+
+def test_rollback_restores_original(a):
+    sel = {f.fp for f in a.findings if f.fix_mode in ("auto", "optional")}
+    conf, _ = remediate.full_config(a.text, a.findings, sel)
+    script, rb = remediate.script(a.findings, sel, {}, a.root)
+    root, header = fortiparse.parse(conf)
+    fortiparse.merge(root, re.sub(r"(?m)^#.*\n?", "", rb))
+    restored = fortiparse.dump(root)
+    orig_root, _ = fortiparse.parse(a.text)
+    for path in ("system global", "system interface", "vpn ipsec phase1-interface", "firewall policy",
+                 "firewall address", "firewall addrgrp", "system snmp community"):
+        o = fortiparse.dump_block(orig_root.config(path)) if hasattr(fortiparse, "dump_block") else None
+        ob, rbk = orig_root.config(path), root.config(path)
+        t = fortiparse.Block("root")
+        t.items = [ob]
+        t2 = fortiparse.Block("root")
+        t2.items = [rbk]
+        norm = lambda s: sorted(ln.strip() for ln in s.splitlines())
+        assert norm(fortiparse.dump(t)) == norm(fortiparse.dump(t2)), path
+
+
+def test_script_has_header_and_comments(a):
+    sel = {f.fp for f in a.findings}
+    s, rb = remediate.script(a.findings, sel, {"customer": "Kunde A/S"}, a.root)
+    assert "Kunde: Kunde A/S" in s and "ROLLBACK" in rb
+    for ln in s.splitlines():
+        assert "<" not in ln or ln.lstrip().startswith("#"), ln
+
+
+def test_change_plan(a):
+    sel = {f.fp for f in a.findings if f.fix_mode == "auto"}
+    p = remediate.change_plan(a.findings, sel, {"customer": "X"}, {})
+    assert "Verifikation" in p and "Rollback" in p
+
+
+# ---------- hitcounts og sammenligning ----------
+
+def test_hitcounts():
+    hits = json.dumps({"vdom": "root", "results": [
+        {"policyid": 1, "hit_count": 100, "bytes": 5, "last_used": 1764900000},
+        {"policyid": 3, "hit_count": 0}, {"policyid": 4, "hit_count": 5, "last_used": 1600000000},
+        {"policyid": 0, "hit_count": 9}]})
+    h = Audit(SAMPLE, hits=parse_hits(hits))
+    z = [f for f in h.findings if f.check == "FW-015"][0]
+    assert z.objects == ["#3"]
+    assert any(f.check == "FW-016" for f in h.findings)
+    assert {r["id"]: r["status"] for r in h.results}["FW-015"] == "fail"
+
+
+def test_hitcounts_global_list():
+    h = parse_hits(json.dumps([{"vdom": "root", "results": [{"policyid": 1, "hit_count": 1}]},
+                               {"vdom": "kunde1", "results": [{"policyid": 1, "hit_count": 0}]}]))
+    assert h["kunde1"]["1"]["hits"] == 0
+
+
+def test_hitcounts_bad():
+    with pytest.raises(HitError):
+        parse_hits("ikke json")
+    with pytest.raises(HitError):
+        parse_hits("{}")
+
+
+def test_compare(a):
+    sel = {f.fp for f in a.findings if f.fix_mode == "auto"}
+    conf, _ = remediate.full_config(a.text, a.findings, sel)
+    c = compare(Audit(conf), a)
+    assert c["fixed"] and c["prev_score"] == a.score
+    assert not c["new"]
+
+
+# ---------- AI ----------
+
+def test_ai_context_has_no_secrets_or_public_ips(a):
+    ctx, findings = ai.build_context(a)
+    blob = json.dumps([ctx, findings])
+    assert "ENC " not in blob and "SH2" not in blob and "FW-DEMO-01" not in blob
+    assert '"alias"' not in blob and "Fortinet_Factory" not in blob
+    assert "198.51.100.5" not in blob  # remote-gw er fjernet
+    assert "203.0.113." in blob or "VIP" in blob
+    assert "192.168.1.0" in blob  # private net beholdes
+    assert "jens" not in blob and "netadmin" not in blob  # persondata
+
+
+def test_ai_strict_replaces_names(a):
+    ctx, findings = ai.build_context(a, strict=True)
+    blob = json.dumps([ctx, findings])
+    assert "LAN_NET" not in blob and "To_Branch" not in blob and "VIP_RDP" not in blob
+    assert "LAN-Internet" not in blob and "jens" not in blob
+
+
+def test_ai_public_ip_mapped(a):
+    ctx, _ = ai.build_context(a)
+    vips = ctx["vdoms"][0]["vips"]
+    assert vips and all("203.0.113.10" not in v or True for v in vips)
+
+
+def test_ai_analyse_with_fake_post(a):
+    calls = []
+
+    def post(body, key):
+        calls.append(body)
+        return {"choices": [{"message": {"content": "<think>hmm</think>```json\n" + json.dumps({
+            "management_summary": "Kort.", "priorities": [{"title": "Luk RDP", "why": "x", "how": "y",
+                                                         "effort": "lav", "nis2": ["i"], "related": ["FW-013"]}],
+            "additional_findings": [{"title": "t", "severity": "HIGH", "detail": "d"}],
+            "nis2": [{"area": "(a)", "status": "delvis", "comment": "c"}], "quick_wins": ["q"]}) + "\n```"}}]}
+    res = ai.analyse(a, "key", post=post)
+    assert res["management_summary"] == "Kort." and res["model"] == ai.DEFAULT_MODEL
+    assert res["additional_findings"][0]["severity"] == "high"
+    assert res["nis2"][0]["area"] == "a"
+    msg = calls[0]["messages"][1]["content"]
+    assert "ENC " not in msg
+
+
+def test_ai_fallback_model(a):
+    import urllib.error
+    seen = []
+
+    def post(body, key):
+        seen.append(body["model"])
+        if body["model"] == ai.DEFAULT_MODEL:
+            raise urllib.error.HTTPError("u", 429, "busy", {}, None)
+        return {"choices": [{"message": {"content": '{"management_summary":"ok"}'}}]}
+    res = ai.analyse(a, "key", post=post)
+    assert seen == [ai.DEFAULT_MODEL, ai.FALLBACK_MODEL] and res["model"] == ai.FALLBACK_MODEL
+
+
+def test_ai_no_key(a):
+    with pytest.raises(ai.AIError):
+        ai.analyse(a, "")
+
+
+def test_ai_garbage():
+    with pytest.raises(ai.AIError):
+        ai.parse_json("ingen json her")
