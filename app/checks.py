@@ -230,7 +230,7 @@ def check_policies(ctx, R, wan):
                 "# " + wrap(ctx, edit_block("firewall policy", p.name, [
                     'set utm-status enable', 'set ips-sensor "default"', 'set av-profile "default"',
                     'set webfilter-profile "default"', 'set dnsfilter-profile "default"',
-                    'set ssl-ssl-profile "certificate-inspection"'])).replace("\n", "\n# ") for p in noutm[:3]),
+                    'set ssl-ssh-profile "certificate-inspection"'])).replace("\n", "\n# ") for p in noutm[:3]),
             "manual", ctx, ",".join(p.name for p in noutm)))
     if noips:
         out.append(Finding(
@@ -242,7 +242,7 @@ def check_policies(ctx, R, wan):
             ["e"], "IPS on published services", [pol_label(p) for p in noips],
             "\n".join(wrap(ctx, edit_block("firewall policy", p.name, ["set utm-status enable",
                                                                        'set ips-sensor "default"'] + (
-                [] if p.has("ssl-ssl-profile") else ['set ssl-ssl-profile "certificate-inspection"'])))
+                [] if p.has("ssl-ssh-profile") else ['set ssl-ssh-profile "certificate-inspection"'])))
                       for p in noips), "optional", ctx, ",".join(p.name for p in noips)))
     if disabled:
         cli = wrap(ctx, "config firewall policy\n" + "\n".join(f"    delete {p.name}" for p in disabled) + "\nend")

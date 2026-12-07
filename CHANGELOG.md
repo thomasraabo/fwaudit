@@ -5,6 +5,15 @@ and versions follow [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+## [1.5.1] - 2026-12-07
+
+### Fixed
+- Generated fixes used the setting name `ssl-ssl-profile`; the FortiOS name is `ssl-ssh-profile`. The FortiGate
+  rejected the line, so IPS was added without SSL inspection. Because the existing profile was read from the wrong
+  name too, a policy that already had a profile such as deep-inspection could have been changed to
+  certificate-inspection. The overview's deep-inspection count was also always zero.
+- New test: every setting name in every generated fix must be on a list of verified FortiOS keys.
+
 ## [1.5.0] - 2026-12-07
 
 ### Added

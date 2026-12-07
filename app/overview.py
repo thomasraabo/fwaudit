@@ -56,7 +56,7 @@ def build(root, header, info, ctxs):
         prof = {}
         for path, label in (("antivirus profile", "Antivirus"), ("ips sensor", "IPS"),
                             ("webfilter profile", "Webfilter"), ("application list", "Application control"),
-                            ("dnsfilter profile", "DNS filter"), ("firewall ssl-ssl-profile", "SSL inspection")):
+                            ("dnsfilter profile", "DNS filter"), ("firewall ssl-ssh-profile", "SSL inspection")):
             prof[label] = len(c.cfg_edits(path))
         routes = c.cfg_edits("router static")
         ov["vdom"].append({
@@ -64,7 +64,7 @@ def build(root, header, info, ctxs):
             "policies": len(pols), "enabled": len(act), "accept": len(acc), "deny": len(act) - len(acc),
             "with_profiles": sum(1 for p in acc if any(p.has(k) for k in PROFILE_KEYS)),
             "log_all": sum(1 for p in act if p.get("logtraffic") == "all"),
-            "deep_inspection": sum(1 for p in acc if p.get("ssl-ssl-profile") not in (None, "certificate-inspection",
+            "deep_inspection": sum(1 for p in acc if p.get("ssl-ssh-profile") not in (None, "certificate-inspection",
                                                                                       "no-inspection")),
             "pairs": sorted(((s, d, n) for (s, d), n in pairs.items()), key=lambda x: -x[2])[:20],
             "addresses": len(c.cfg_edits("firewall address")), "addrgrps": len(c.cfg_edits("firewall addrgrp")),
@@ -189,7 +189,7 @@ def policy_table(ctx, R=None, limit=400):
             "schedule": p.get("schedule", "always"),
             "users": p.getall("users") + p.getall("groups"),
             "profiles": [k for k in PROFILE_KEYS if p.has(k)] + (
-                [f"ssl:{p.get('ssl-ssl-profile')}"] if p.has("ssl-ssl-profile") else []),
+                [f"ssl:{p.get('ssl-ssh-profile')}"] if p.has("ssl-ssh-profile") else []),
             "log": p.get("logtraffic", "utm" if is_accept(p) else "disable"),
         })
         if len(rows) >= limit:

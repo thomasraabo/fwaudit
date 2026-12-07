@@ -586,6 +586,48 @@ def test_wifi_and_switch_not_in_use_on_plain_config(a):
     assert st["SW-001"]["note"] == "no managed FortiSwitch" and st["WRT-001"]["note"].startswith("needs live data")
 
 
+# Every FortiOS setting name the fixes may use, checked against FortiOS CLI syntax. A typo such as
+# "ssl-ssl-profile" (instead of ssl-ssh-profile) is rejected by the FortiGate, so it must fail here.
+KNOWN_KEYS = {
+    "admin-https-ssl-versions", "admin-lockout-duration", "admin-lockout-threshold", "admin-maintainer",
+    "admintimeout", "allowaccess", "apply-to", "auto-install-config", "auto-install-image", "av-profile", "broadcast",
+    "dhgrp", "dnsfilter-profile", "dpd", "dpd-retryinterval", "dstaddr", "enc-algorithm", "encrypt", "fortitoken",
+    "frequency", "fwpolicy-implicit-log", "ike-version", "intra-vap-privacy", "ips-sensor", "jitter-threshold",
+    "latency-threshold", "login-passwd", "login-passwd-change", "login-passwd-override", "logtraffic", "members",
+    "min-lower-case-letter", "min-non-alphanumeric", "min-number", "min-upper-case-letter", "minimum-length", "mode",
+    "ntpsync", "packetloss-threshold", "passphrase", "pfs", "pmf", "pre-login-banner", "private-data-encryption",
+    "proposal", "protocol", "rate", "security", "server", "service", "srcaddr", "ssl-min-proto-ver",
+    "ssl-ssh-profile", "status", "stp-bpdu-guard", "stp-state", "strong-crypto", "switch-controller-dhcp-snooping",
+    "trusthost1", "two-factor", "unknown-multicast", "unknown-unicast", "upload-option", "utm-status",
+    "webfilter-profile", "admin-https-redirect",
+}
+
+
+@pytest.mark.parametrize("name", ["sample-fortigate.conf", "sample-branch.conf", "sample-multivdom.conf"])
+def test_generated_cli_uses_only_valid_fortios_keys(name):
+    text = open(os.path.join(os.path.dirname(__file__), "..", "samples", name)).read()
+    a = Audit(text, name, None, runtime.parse(LIVE76) if "branch" in name else None)
+    keys = set()
+    for f in a.findings:
+        for ln in f.cli.splitlines():
+            m = re.match(r"\s*#?\s*(set|unset)\s+([a-z0-9-]+)", ln)
+            if m:
+                keys.add(m.group(2))
+    assert keys, "no fixes generated"
+    assert keys <= KNOWN_KEYS, sorted(keys - KNOWN_KEYS)
+    assert not any("ssl-ssl" in f.cli for f in a.findings)
+
+
+def test_ips_fix_uses_ssl_ssh_profile(a):
+    f = by(a, "FW-009")[0]
+    assert 'set ssl-ssh-profile "certificate-inspection"' in f.cli and "ssl-ssl" not in f.cli
+    # a policy that already has an SSL/SSH inspection profile keeps it
+    conf = a.text.replace('set name "RDP-Publish"', 'set name "RDP-Publish"\n        set ssl-ssh-profile "deep-inspection"')
+    f2 = by(Audit(conf), "FW-009")[0]
+    rdp = [blk for blk in f2.cli.split("config firewall policy") if "edit 5" in blk][0]
+    assert "ssl-ssh-profile" not in rdp
+
+
 RAMBLING = (
     "The firewall provides basic connectivity but lacks fundamental security controls. Critical services like SSH "
     "are published directly to the internet. Immediate action is needed to enable SSL inspection and enforce MFA. "
