@@ -381,11 +381,20 @@ def check_admin(ctx, wan):
         weak = [a for a in acc if a in ("http", "telnet")]
         if weak:
             new = [a for a in acc if a not in ("http", "telnet")]
+            gl_ = g.config("system global")
+            redirect = (gl_.get("admin-https-redirect", "enable") if gl_ is not None else "enable") == "enable"
+            only_http_redirected = weak == ["http"] and redirect and "https" in acc
+            sev = "critical" if on_wan else ("medium" if only_http_redirected else "high")
             out.append(Finding(
-                "ADM-001", "critical" if on_wan else "high", "Administration",
+                "ADM-001", sev, "Administration",
                 f"Unencrypted administration ({', '.join(weak)}) on {e.name}",
-                f"Interface {e.name} allows {', '.join(weak)}" + (" and faces the internet." if on_wan else "."),
-                "Usernames and passwords are sent in clear text and can be intercepted.",
+                f"Interface {e.name} allows {', '.join(weak)}" + (" and faces the internet." if on_wan else ".") +
+                (" HTTP is redirected to HTTPS (admin-https-redirect), so logins are encrypted today." if
+                 only_http_redirected else ""),
+                ("The open HTTP port is unnecessary attack surface, and the protection depends on the redirect "
+                 "setting staying on. A first request over HTTP can also be intercepted and redirected elsewhere."
+                 if only_http_redirected else
+                 "Usernames and passwords are sent in clear text and can be intercepted."),
                 "Remove http and telnet. Use https and ssh.", ["h", "i"], "Administration: encrypted protocols only",
                 [e.name], wrap(ctx, edit_block("system interface", e.name,
                                                ["set allowaccess " + " ".join(new) if new else "unset allowaccess"]),
@@ -885,6 +894,10 @@ def ssids(ctx):
     return [v for v in ctx.cfg_edits("wireless-controller vap") if v.get("mesh-backhaul") != "enable"]
 
 
+def is_iot(v):
+    return bool(re.search(r"iot|sensor|camera|cctv|printer|scanner|device", f"{v.name} {v.get('ssid', '')}", re.I))
+
+
 def is_guest(v):
     return bool(GUEST_WORDS.search(f"{v.name} {v.get('ssid', '')}")) or v.get("security", "").find("captive") >= 0
 
@@ -899,12 +912,17 @@ def check_wifi(ctx, wan):
     open_ = [v for v in vaps if sec[v.name] in ("open", "captive-portal")]
     wep = [v for v in vaps if sec[v.name].startswith("wep")]
     tkip = [v for v in vaps if sec[v.name] in WEAK_WPA or v.get("encrypt", "AES") in ("TKIP", "TKIP-AES")]
-    psk_corp = [v for v in vaps if "personal" in sec[v.name] and not is_guest(v)]
+    # IoT SSIDs are left out: those devices rarely support 802.1X (the recommendation covers them)
+    psk_corp = [v for v in vaps if "personal" in sec[v.name] and not is_guest(v) and not is_iot(v)]
     nopmf = [v for v in vaps if sec[v.name] not in WPA3 and sec[v.name] not in ("open", "captive-portal")
              and not sec[v.name].startswith("wep") and v.get("pmf", "disable") == "disable"]
     no_wpa3 = [v for v in vaps if sec[v.name] not in WPA3 and v not in open_ and v not in wep]
     guest_open_l2 = [v for v in vaps if is_guest(v) and v.get("intra-vap-privacy", "disable") != "enable"]
-    bridged = [v for v in vaps if v.get("local-bridging", "disable") == "enable"]
+    # Local bridging into a VLAN that the FortiGate routes is normal; bridging without a VLAN puts clients on the
+    # APs' own native/management VLAN.
+    bridged = [v for v in vaps if v.get("local-bridging", "disable") == "enable"
+               and v.get("vlanid", "0") in ("0", "") and v.get("dynamic-vlan", "disable") != "enable"
+               and not v.has("vlan-pool") and v.get("vlan-pooling", "disable") == "disable"]
 
     if wep:
         out.append(Finding(
@@ -1000,13 +1018,16 @@ def check_wifi(ctx, wan):
             ["h"], "Wi-Fi: WPA3", [name[v.name] for v in no_wpa3], "", "manual", ctx,
             ",".join(v.name for v in no_wpa3)))
     if bridged:
+        guest_bridged = [v for v in bridged if is_guest(v)]
         out.append(Finding(
-            "WIFI-009", "low", "Wi-Fi", f"{len(bridged)} SSIDs are bridged locally on the access point",
-            "Local bridging is enabled on: " + ", ".join(name[v.name] for v in bridged) + ".",
-            "Traffic from these SSIDs goes straight onto the switch VLAN and does not pass the FortiGate's firewall "
-            "policies and security profiles unless that VLAN is routed through it.",
-            "Make sure the bridged VLAN is a separate segment that is routed and inspected by the FortiGate, or tunnel "
-            "the SSID to the FortiGate instead.", ["a", "i"], "Wi-Fi: traffic passes the firewall",
+            "WIFI-009", "medium" if guest_bridged else "low", "Wi-Fi",
+            f"{len(bridged)} SSIDs are bridged onto the access points' own network (no VLAN)",
+            "Local bridging without a VLAN ID on: " + ", ".join(name[v.name] for v in bridged) + ".",
+            "Clients land in the same network as the access points' own management traffic (the native VLAN of the "
+            "switch port). They are not in their own segment" + (", so guests share a network with your "
+            "infrastructure." if guest_bridged else ".") + " Traffic between them never passes the FortiGate.",
+            "Give each locally bridged SSID its own VLAN ID (and a VLAN interface on the FortiGate with its own "
+            "policies), or tunnel the SSID to the FortiGate.", ["a", "i"], "Wi-Fi: each SSID in its own segment",
             [name[v.name] for v in bridged], "", "manual", ctx, ",".join(v.name for v in bridged)))
 
     # FortiAP management, passwords and rogue AP detection (wtp-profile)
@@ -1068,6 +1089,7 @@ def _access_ports(sw):
     out = []
     for p in _sub(sw, "ports"):
         if p.get("status") == "down" or p.has("isl-local-trunk-name") or p.get("fortilink-port") == "enable" \
+                or str(p.get("speed", "")).startswith("auto-module") or p.get("media-type") in ("sfp", "qsfp") \
                 or p.get("type") == "trunk" or p.get("allowed-vlans-all") == "enable" or p.has("trunk-member") \
                 or p.get("isl-peer-device-name") or p.get("discard-mode") == "all-tagged":
             continue

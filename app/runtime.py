@@ -240,14 +240,20 @@ def check(ctxs, rt):
             "Move clients to 5 GHz (band steering), reduce 2.4 GHz radios, use narrower 5 GHz channels in dense "
             "areas, and check for interference from neighbouring networks.", ["c"], "Wi-Fi: channel capacity",
             [f"{a['name']} ch {r['channel']}" for a, r in busy], "", "manual", ctx, "wrt-busy"))
-    bad24 = [(a, r) for a in aps for r in a["radios"] if r["band"] == "2.4 GHz"
-             and _num(r["channel"]) is not None and int(_num(r["channel"])) not in (1, 6, 11)]
+    # Non-overlapping 2.4 GHz plans: 1/6/11 (worldwide) and 1/5/9/13 (Europe, 20 MHz). Mixing them overlaps too.
+    ch24 = [(a, r, int(_num(r["channel"]))) for a in aps for r in a["radios"]
+            if r["band"] == "2.4 GHz" and _num(r["channel"]) is not None]
+    used = {c for _, _, c in ch24}
+    plan = {1, 6, 11} if used <= {1, 6, 11} else {1, 5, 9, 13} if used <= {1, 5, 9, 13} else {1, 6, 11}
+    bad24 = [(a, r) for a, r, c in ch24 if c not in plan]
     if bad24:
         out.append(Finding(
             "WRT-006", "low", "Wi-Fi", f"{len(bad24)} 2.4 GHz radios use overlapping channels",
             ", ".join(f"{a['name']} ch {r['channel']}" for a, r in bad24[:15]) + ".",
-            "In 2.4 GHz only channels 1, 6 and 11 do not overlap. Other channels interfere with both neighbours.",
-            "Limit the 2.4 GHz channel plan to 1, 6 and 11 in the AP profiles (or let DARRP choose among them).",
+            "In 2.4 GHz only channels 1, 6 and 11 (or 1, 5, 9 and 13 in Europe) do not overlap. Other channels, or a "
+            "mix of the two plans, interfere with their neighbours.",
+            "Use one channel plan for all APs: 1, 6, 11 or (in Europe, 20 MHz) 1, 5, 9, 13. Set it in the AP "
+            "profiles and let DARRP choose among those channels.",
             ["c"], "Wi-Fi: 2.4 GHz channel plan", [f"{a['name']} ch {r['channel']}" for a, r in bad24], "",
             "manual", ctx, "wrt-ch24"))
     noisy = [(a, r) for a in aps for r in a["radios"] if r["noise"] is not None and r["noise"] > -85]

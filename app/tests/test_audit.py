@@ -466,12 +466,45 @@ def test_branch_details(br):
     assert not by(br, "VPN-003") and not by(br, "ADV-001")  # spoke tunnel, not a dial-up hub
 
 
+def test_real_world_refinements(br):
+    """Cases found on real 7.4/7.6 backups."""
+    psk = " ".join(by(br, "WIFI-004")[0].objects)
+    assert "ACME-IoT" not in psk and "ACME-Corp" in psk  # IoT devices cannot do 802.1X
+    bridged = " ".join(by(br, "WIFI-009")[0].objects)
+    assert "ACME-Scanners" in bridged and "ACME-IoT" not in bridged  # bridged into VLAN 20 is fine
+    assert "port25" not in " ".join(by(br, "SW-002")[0].objects)  # SFP uplink is not an access port
+    inv = {i["section"]: i["entries"] for i in br.overview["inventory"]}
+    assert inv.get("system replacemsg …") == 7 and not any(s.startswith("system replacemsg http") for s in inv)
+
+
+def test_http_with_redirect_is_medium():
+    conf = ('#config-version=FGT60F-7.4.4-FW-build2662-240514:opmode=0\nconfig system global\n    set hostname "x"\nend\n'
+            'config system interface\n    edit "lan"\n        set allowaccess ping https http\n        set role lan\n'
+            '    next\n    edit "lan2"\n        set allowaccess ping http telnet\n        set role lan\n    next\nend\n')
+    a = Audit(conf)
+    sev = {f.objects[0]: f.severity for f in by(a, "ADM-001")}
+    assert sev == {"lan": "medium", "lan2": "high"}
+
+
+def test_channel_plan_europe_is_ok():
+    def rt(chs):
+        return {"aps": [{"name": f"ap{i}", "model": "m", "firmware": "", "online": True, "status": "connected",
+                         "clients": 0, "radios": [{"band": "2.4 GHz", "channel": c, "util": None, "clients": 0,
+                                                   "noise": None, "interfering": 0}]} for i, c in enumerate(chs)],
+                "clients": None, "rogues": None, "switches": None}
+    ctxs = Audit(BRANCH).ctxs
+    assert not [f for f in runtime.check(ctxs, rt([1, 5, 9, 13])) if f.check == "WRT-006"]
+    assert not [f for f in runtime.check(ctxs, rt([1, 6, 11])) if f.check == "WRT-006"]
+    bad = [f for f in runtime.check(ctxs, rt([1, 6, 9])) if f.check == "WRT-006"]
+    assert bad and "ch 9" in bad[0].what or "ch 6" in bad[0].what
+
+
 def test_branch_overview(br):
     v = br.overview["vdom"][0]
     assert [m["interface"] for m in v["sdwan_detail"]["members"]] == ["wan1", "wan2", "HUB1"]
     assert v["advpn"] == [{"name": "HUB1", "role": "spoke"}] and v["bgp"]["as"] == "65010"
-    assert {s["ssid"] for s in v["wifi"]["ssids"]} == {"ACME-Corp", "ACME-Guest", "ACME-Scanners"}
-    assert v["switches"][0]["ports"] == 6
+    assert {s["ssid"] for s in v["wifi"]["ssids"]} == {"ACME-Corp", "ACME-Guest", "ACME-IoT", "ACME-Scanners"}
+    assert v["switches"][0]["ports"] == 7
     secs = {i["section"] for i in br.overview["inventory"]}
     assert {"system sdwan", "router bgp", "wireless-controller vap", "switch-controller managed-switch"} <= secs
 

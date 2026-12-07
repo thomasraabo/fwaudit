@@ -5,6 +5,25 @@ and versions follow [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+## [1.4.1] - 2026-12-07
+
+Tuned against real FortiOS 7.4 and 7.6 backups.
+
+### Fixed
+- The "everything in the configuration" list counted thousands of sections on FortiOS 7.6 (one per IoT/OT
+  detection rule and replacement message). Such families are now grouped (e.g. "system replacemsg …").
+- WIFI-009 flagged every locally bridged SSID. It now only flags SSIDs bridged without a VLAN (clients land on
+  the access points' own network), and rates it medium for guest SSIDs.
+- WIFI-004 no longer asks for 802.1X on IoT SSIDs (devices that cannot do 802.1X).
+- SFP uplink ports on FortiSwitches are no longer counted as access ports.
+- ADM-001: HTTP on an internal interface with the HTTPS redirect enabled is rated medium with an accurate
+  explanation (logins are already encrypted). Telnet, and HTTP on WAN, stay high/critical.
+- WRT-006 accepts the European 2.4 GHz channel plan 1/5/9/13 as well as 1/6/11.
+
+### Verified
+- The macOS collector runs under bash 3.2 (the version shipped with macOS): login, token, port detection,
+  live data, save-only and upload.
+
 ## [1.4.0] - 2026-12-06
 
 ### Added

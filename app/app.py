@@ -24,7 +24,7 @@ from fortiparse import ParseError
 from hitcounts import HitError, parse_hits
 from nis2 import AREAS, SEV_LABEL, SEVERITIES
 
-VERSION = "1.4.0"
+VERSION = "1.4.1"
 STORE_TTL = int(os.environ.get("STORE_TTL", "3600"))
 MAX_UPLOAD = 15 * 1024 * 1024
 DATA_DIR = os.environ.get("DATA_DIR", "/data")

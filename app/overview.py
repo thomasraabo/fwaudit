@@ -157,7 +157,22 @@ def inventory(root, ctxs):
             add(c.vdom, c.name)
     else:
         add(root, "")
-    return [{"section": k[0], "scope": k[1], "entries": v} for k, v in sorted(seen.items())]
+    # FortiOS writes some families as one section per item (e.g. every "system replacemsg <type> <name>").
+    # Group a family when its first two words repeat many times, so the list stays readable.
+    fam = {}
+    for (name, scope) in seen:
+        words = name.split()
+        if len(words) > 2:
+            fam.setdefault((" ".join(words[:2]), scope), []).append(name)
+    out = {}
+    for (name, scope), n in seen.items():
+        words = name.split()
+        key = (" ".join(words[:2]), scope)
+        if len(words) > 2 and len(fam.get(key, [])) > 5:
+            out[(key[0] + " …", scope)] = out.get((key[0] + " …", scope), 0) + 1
+        else:
+            out[(name, scope)] = n
+    return [{"section": k[0], "scope": k[1], "entries": v} for k, v in sorted(out.items())]
 
 
 def policy_table(ctx, R=None, limit=400):
