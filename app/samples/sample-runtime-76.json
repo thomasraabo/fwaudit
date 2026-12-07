@@ -15,7 +15,9 @@
        {"radio_id": 4, "mode": "Virtual Lan AP", "radio_type": "unknown"},
        {"radio_id": 5, "mode": "Not Exist", "radio_type": "unknown"}]},
     {"name": "AP-office", "serial": "FP231FTF00000001", "status": "connected", "state": "authorized", "clients": 3,
-     "os_version": "FP231F-v7.6.5-build1105",
+     "os_version": "FP231F-v7.6.5-build1105", "mesh_uplink": "ethernet",
+     "wired": [{"interface": "lan1", "link_speed_mbps": 1000, "is_carrier_link": true, "max_link_speed": 5000}],
+     "lldp": [{"local_port": "lan1", "system_name": "Switch-48", "port_id": "port1"}],
      "radio": [
        {"radio_id": 1, "mode": "AP", "radio_type": "802.11ax-2G", "oper_chan": 9, "client_count": 1,
         "channel_utilization_percent": 12, "noise_floor": -95},
@@ -23,7 +25,10 @@
         "channel_utilization_percent": 4, "noise_floor": -95},
        {"radio_id": 3, "mode": "Monitor", "radio_type": "unknown", "detected_rogue_aps": 30}]},
     {"name": "AP-garden", "serial": "PU431FTF00000001", "status": "connected", "state": "authorized", "clients": 2,
-     "os_version": "PU431F-v7.0.6-build0159",
+     "os_version": "PU431F-v7.0.6-build0159", "mesh_uplink": "ethernet",
+     "wired": [{"interface": "lan1", "link_speed_mbps": 100, "is_carrier_link": true, "max_link_speed": 5000},
+               {"interface": "lan2", "link_speed_mbps": 0, "is_carrier_link": false, "max_link_speed": 5000}],
+     "lldp": [{"local_port": "lan1", "system_name": "Switch-48", "port_id": "port2"}],
      "radio": [
        {"radio_id": 1, "mode": "AP", "radio_type": "802.11ax-5G", "oper_chan": 52, "client_count": 2,
         "channel_utilization_percent": 30, "noise_floor": -94},
@@ -51,5 +56,24 @@
     {"status": "unclassified", "is_dead": false, "is_wired": false, "is_fake": false, "ssid": "Neighbour-5G",
      "mac": "02:00:00:00:00:03", "security_mode": "WPA2 Personal", "signal_strength": -85, "channel": 44}]},
   "switch_status": {"http_method": "GET", "status": "success", "results": [
-    {"switch-id": "Switch-48", "status": "Connected", "state": "Authorized", "os_version": "S124FP-v8.0.0-build047"}]}
+    {"switch-id": "Switch-48", "status": "Connected", "state": "Authorized", "os_version": "S124FP-v8.0.0-build047,260513 (GA)",
+     "max_poe_budget": 185, "ports": [
+      {"interface": "port1", "status": "up", "speed": 1000, "duplex": "full", "vlan": "wifi.fortilink", "port_power": 10.6,
+       "fortilink_port": false, "isl_peer_device_name": "", "supported_port_speeds": ["10half", "100full", "auto", "1000auto"]},
+      {"interface": "port2", "status": "up", "speed": 100, "duplex": "full", "vlan": "wifi.fortilink", "port_power": 11.3,
+       "fortilink_port": false, "isl_peer_device_name": "", "supported_port_speeds": ["100full", "1000auto"]},
+      {"interface": "port13", "status": "up", "speed": 100, "duplex": "full", "vlan": "lan-network", "port_power": 0.0,
+       "fortilink_port": false, "isl_peer_device_name": "", "supported_port_speeds": ["100full", "1000auto"]},
+      {"interface": "port14", "status": "up", "speed": 10, "duplex": "half", "vlan": "iot-network", "port_power": 0.0,
+       "fortilink_port": false, "isl_peer_device_name": "", "supported_port_speeds": ["10half", "1000auto"]},
+      {"interface": "port20", "status": "down", "speed": 0, "vlan": "_default", "port_power": 0.0,
+       "fortilink_port": false, "isl_peer_device_name": "", "supported_port_speeds": ["1000auto"]},
+      {"interface": "port21", "status": "down", "speed": 0, "vlan": "_default", "port_power": 0.0,
+       "fortilink_port": false, "isl_peer_device_name": "", "supported_port_speeds": ["1000auto"]},
+      {"interface": "port22", "status": "down", "speed": 0, "vlan": "_default", "port_power": 0.0,
+       "fortilink_port": false, "isl_peer_device_name": "", "supported_port_speeds": ["1000auto"]},
+      {"interface": "port23", "status": "down", "speed": 0, "vlan": "_default", "port_power": 0.0,
+       "fortilink_port": false, "isl_peer_device_name": "", "supported_port_speeds": ["1000auto"]},
+      {"interface": "port24", "status": "up", "speed": 1000, "duplex": "full", "vlan": "_default", "port_power": 0.0,
+       "fortilink_port": false, "isl_peer_device_name": "switch-46", "supported_port_speeds": ["1000auto"]}]}]}
 }

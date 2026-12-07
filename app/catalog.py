@@ -66,7 +66,14 @@ CHECKS = {
     "WRT-009": ("Wi-Fi", "Live: low noise floor"),
     "WRT-010": ("Wi-Fi", "Live: fewer than 40 clients per radio"),
     "WRT-011": ("Wi-Fi", "Live: AP firmware matches the FortiGate release"),
+    "WRT-012": ("Wi-Fi", "Live: AP uplinks at 1 Gbit/s or more"),
+    "WRT-013": ("Wi-Fi", "Live: multi-gigabit APs on multi-gigabit ports"),
     "SWR-001": ("Switching", "Live: all FortiSwitches online"),
+    "SWR-002": ("Switching", "Live: no half-duplex links"),
+    "SWR-003": ("Switching", "Live: gigabit ports link at gigabit"),
+    "SWR-004": ("Switching", "Live: PoE budget headroom"),
+    "SWR-005": ("Switching", "Live: unused ports disabled"),
+    "SWR-006": ("Switching", "Live: consistent switch firmware"),
     "SW-001": ("Switching", "FortiSwitch admin password set"),
     "SW-002": ("Switching", "802.1X / NAC on access ports"),
     "SW-003": ("Switching", "Loop protection on access ports"),
@@ -98,7 +105,8 @@ REQUIRES = {"ADV-001": "advpn", "ADV-002": "advpn", "RTG-001": "bgp", "RTG-002":
             **{f"SDW-00{i}": "sdwan" for i in range(1, 7)},
             **{f"WIFI-0{i:02d}": "wifi" for i in range(1, 13)},
             **{f"SW-00{i}": "switch" for i in range(1, 7)},
-            **{f"WRT-0{i:02d}": "wifi_live" for i in range(1, 12)}, "SWR-001": "switch_live"}
+            **{f"WRT-0{i:02d}": "wifi_live" for i in range(1, 14)},
+            **{f"SWR-00{i}": "switch_live" for i in range(1, 7)}}
 FEATURE_LABEL = {"advpn": "no ADVPN", "bgp": "no BGP", "sdwan": "no SD-WAN", "wifi": "no managed Wi-Fi",
                  "switch": "no managed FortiSwitch", "wifi_live": "needs live data from the collector",
                  "switch_live": "needs live data from the collector"}

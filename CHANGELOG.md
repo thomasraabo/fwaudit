@@ -5,6 +5,21 @@ and versions follow [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-07
+
+### Added
+- Live FortiSwitch port analysis (from the switch status the collector already fetches), combined with the
+  switch configuration and the APs' LLDP data:
+  - WRT-012: FortiAPs connected at less than 1 Gbit/s, with the switch and port they sit on.
+  - WRT-013: multi-gigabit FortiAPs on 1 Gbit/s ports.
+  - SWR-002: ports running at half duplex.
+  - SWR-003: gigabit ports that have linked at 10/100 Mbit/s (AP ports are reported under WRT-012).
+  - SWR-004: PoE budget at 80 % or more.
+  - SWR-005: unused ports that are enabled in the configuration, with an optional fix that shuts them down.
+  - SWR-006: switches of the same model on different firmware.
+- Report: full-width tables with each AP's uplink speed and switch port, and per switch the ports in use,
+  slow/half-duplex ports and PoE use against the budget. The AI also gets these figures.
+
 ## [1.4.2] - 2026-12-07
 
 Live data checked against real monitor answers from a FortiGate 7.6.9 with FortiAPs and FortiSwitches.

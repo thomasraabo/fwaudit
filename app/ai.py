@@ -140,8 +140,15 @@ def build_context(audit, strict=False):
                 "total": len(rt["rogues"]),
                 "unclassified": sum(1 for r in rt["rogues"] if r["status"] not in ("accepted", "suppressed")),
                 "on_wire": sum(1 for r in rt["rogues"] if r["on_wire"])},
+            "ap_uplinks_mbps": [a["uplink"]["speed"] for a in aps if a.get("uplink")],
             "switches": None if rt.get("switches") is None else {
-                "total": len(rt["switches"]), "online": sum(1 for s in rt["switches"] if s["online"])},
+                "total": len(rt["switches"]), "online": sum(1 for s in rt["switches"] if s["online"]),
+                "ports": [{"up": sum(1 for p in s.get("ports") or [] if p["up"]),
+                           "total": len(s.get("ports") or []),
+                           "slow_or_half": sum(1 for p in s.get("ports") or [] if p["up"] and not p["infra"]
+                                               and (p["speed"] < 1000 or p["duplex"] == "half")),
+                           "poe_used_w": s.get("poe_used"), "poe_budget_w": s.get("poe_budget")}
+                          for s in rt["switches"]]},
         }
     def t(s):
         s = nm.text(ipm.text(s))

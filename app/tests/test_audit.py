@@ -543,8 +543,17 @@ def test_runtime_real_fortios76_format():
     assert (c["total"], c["users"], c["iot"], c["mesh"]) == (12, 5, 6, 1)
     assert c["by_band"] == {"5 GHz": 4, "2.4 GHz": 1}  # '802.11ac-2G' is 2.4 GHz, '802.11a' is 5 GHz
     assert c["weak"] == 0  # the weak clients are IoT devices, which are not counted
-    ids = {f.check: f for f in a.findings if f.check.startswith("WRT")}
-    assert set(ids) == {"WRT-004", "WRT-006", "WRT-011"}, set(ids)
+    ids = {f.check: f for f in a.findings if f.check.startswith(("WRT", "SWR"))}
+    assert set(ids) == {"WRT-004", "WRT-006", "WRT-011", "WRT-012", "WRT-013",
+                        "SWR-002", "SWR-003", "SWR-005"}, set(ids)
+    # AP at 100 Mbit/s, found via LLDP on the switch port; not reported again as a slow switch port
+    assert "AP-garden → Switch-48 port2" in ids["WRT-012"].objects
+    assert ids["SWR-003"].objects == ["Switch-48 port13"]
+    assert ids["SWR-002"].objects == ["Switch-48 port14"]  # 10 Mbit/s half duplex
+    assert len(ids["SWR-005"].objects) == 4 and "port24" not in " ".join(ids["SWR-005"].objects)  # ISL excluded
+    assert "set status down" in ids["SWR-005"].cli and ids["SWR-005"].fix_mode == "optional"
+    sw = a.runtime["switches"][0]
+    assert sw["model"] == "S124FP" and sw["poe_used"] == 21.9 and sw["poe_budget"] == 185
     assert ids["WRT-004"].severity == "medium" and "OPEN" in ids["WRT-004"].what  # seen on the wire, not active now
     assert "AP-garden" in ids["WRT-011"].objects and ids["WRT-011"].severity == "medium"  # 7.0 on a 7.6 FortiGate
     assert "WRT-003" not in ids  # the 'Home' look-alike is dead and not flagged as fake by FortiOS

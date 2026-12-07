@@ -13,7 +13,7 @@ Runs at https://fwaudit.kloevevej46.dk. See [docs/DEPLOY.md](docs/DEPLOY.md).
 - Resolves addresses, groups, services, zones and VIPs into real IP and port sets, so policies can be compared.
 - Overview: interfaces and roles, traffic between zones, VPNs, security profiles, logging and administrators.
 
-**Findings (87 checks)**
+**Findings (95 checks)**
 - Rule base: any-any, broad access from the internet, service ALL, shadowed and redundant policies, VIPs that
   expose all ports or RDP/SMB/SSH, undocumented policies.
 - Logging: policies without logging, implicit deny, central logging (FortiAnalyzer/syslog/cloud), unencrypted syslog, NTP.
@@ -27,8 +27,10 @@ Runs at https://fwaudit.kloevevej46.dk. See [docs/DEPLOY.md](docs/DEPLOY.md).
 - FortiSwitch: admin password, 802.1X/NAC, loop protection, DHCP snooping, storm control, default VLAN.
 - SD-WAN, ADVPN and routing: health checks/SLA, unmonitored members, probe targets, rules, single link, ADVPN hub
   authentication and DPD, BGP authentication and open neighbor ranges.
-- Live data (from the collector): offline APs/switches, AP firmware, evil-twin SSIDs, rogue APs on the wire,
-  channel load, 2.4 GHz channel plan, noise, clients per radio, weak signal, band usage.
+- Live data (from the collector): offline APs/switches, AP firmware (also against the FortiGate's release),
+  evil-twin SSIDs, rogue APs on the wire, channel load, 2.4 GHz channel plan, noise, clients per radio, weak signal,
+  band usage (users counted apart from IoT and mesh), AP uplink speed and switch port (via LLDP), half-duplex and
+  slow switch ports, PoE budget, unused but enabled switch ports, switch firmware.
 - System: firmware version, signature updates, HA.
 - Housekeeping: unused objects, duplicates, disabled policies. With hit counts: policies without hits and stale policies.
 

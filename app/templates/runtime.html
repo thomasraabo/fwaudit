@@ -6,27 +6,15 @@
     {% set online = rt.aps|selectattr('online')|list|length %}
     <p class="small"><b>FortiAPs:</b> {{ online }} of {{ rt.aps|length }} online ·
       {{ rt.aps|sum(attribute='clients') }} clients</p>
-    {% if rt.aps %}
-    <table class="tbl small"><thead><tr><th>AP</th><th>Status</th><th>Firmware</th><th>Radios (band · channel · load · clients)</th></tr></thead><tbody>
-    {% for ap in rt.aps[:40] %}<tr><td>{{ ap.name }}{% if ap.model %} <span class="muted">{{ ap.model }}</span>{% endif %}</td>
-      <td>{% if ap.online %}<span class="ok">online</span>{% else %}<span class="bad">{{ ap.status }}</span>{% endif %}</td>
-      <td>{{ ap.firmware or '-' }}</td>
-      <td>{% for r in ap.radios %}{{ r.band or '?' }} · ch {{ r.channel or '?' }}{% if r.util is not none %} · {{ r.util|round|int }} %{% endif %} · {{ r.clients }}{% if not loop.last %}<br>{% endif %}{% endfor %}</td></tr>{% endfor %}
-    </tbody></table>
-    {% endif %}
   {% endif %}
-  {% if rt.switches is not none %}
-    <p class="small"><b>FortiSwitches:</b> {{ rt.switches|selectattr('online')|list|length }} of {{ rt.switches|length }} online
-      {% for s in rt.switches if not s.online %}· <span class="bad">{{ s.name }} ({{ s.status }})</span> {% endfor %}</p>
-  {% endif %}
-  </div>
-  <div>
   {% if rt.clients %}
     {% set c = rt.clients %}
     <p class="small"><b>Wi-Fi clients:</b> {{ c.total }}{% if c.users is defined %} ({{ c.users }} user devices, {{ c.iot }} IoT{% if c.mesh %}, {{ c.mesh }} mesh links{% endif %}){% endif %}</p>
     <p class="small">User devices by band: {% for b, n in c.by_band|dictsort %}{{ b }} {{ n }}{% if not loop.last %} · {% endif %}{% else %}-{% endfor %}{% if c.with_signal %} · {{ c.weak }} with weak signal (below -75 dBm){% endif %}</p>
     <p class="small">By SSID: {% for s, n in c.by_ssid|dictsort %}{{ s }} {{ n }}{% if not loop.last %} · {% endif %}{% endfor %}</p>
   {% endif %}
+  </div>
+  <div>
   {% if rt.rogues is not none %}
     {% set unknown = rt.rogues|rejectattr('status', 'in', ['accepted', 'suppressed'])|list %}
     {% set active = rt.rogues|rejectattr('dead')|list %}
@@ -35,6 +23,30 @@
       {% set wired = unknown|selectattr('on_wire')|list %}{% if wired %} · <span class="bad">{{ wired|length }} seen on your wired network</span>{% endif %}
       {% set fakes = unknown|selectattr('fake')|list %}{% if fakes %} · <span class="bad">{{ fakes|length }} flagged as fake by FortiOS</span>{% endif %}</p>
   {% endif %}
+  {% if rt.switches is not none %}
+    <p class="small"><b>FortiSwitches:</b> {{ rt.switches|selectattr('online')|list|length }} of {{ rt.switches|length }} online</p>
+  {% endif %}
   <p class="hint">Client MAC addresses, IP addresses, host names and user names are not stored or shown.</p>
   </div>
 </div>
+{% if rt.aps %}
+<table class="tbl small"><thead><tr><th>Access point</th><th>Status</th><th>Firmware</th><th>Uplink</th><th>Radios (band · channel · load · clients)</th></tr></thead><tbody>
+{% for ap in rt.aps[:60] %}<tr><td>{{ ap.name }}{% if ap.model %} <span class="muted">{{ ap.model }}</span>{% endif %}</td>
+  <td>{% if ap.online %}<span class="ok">online</span>{% else %}<span class="bad">{{ ap.status }}</span>{% endif %}</td>
+  <td>{{ (ap.firmware.split('-v')[1].split('-')[0] if '-v' in ap.firmware else ap.firmware) or '-' }}</td>
+  <td>{% if ap.mesh %}mesh{% elif ap.uplink %}<span class="{{ 'bad' if ap.uplink.speed < 1000 else '' }}">{{ ap.uplink.speed }} Mbit/s</span>{% if ap.uplink.switch %} <span class="muted">· {{ ap.uplink.switch }} {{ ap.uplink.port }}</span>{% endif %}{% else %}-{% endif %}</td>
+  <td>{% for r in ap.radios %}{{ r.band or '?' }} ch {{ r.channel or '?' }}{% if r.util is not none %} · {{ r.util|round|int }} %{% endif %} · {{ r.clients }} cl.{% if not loop.last %}<span class="muted"> | </span>{% endif %}{% endfor %}</td></tr>{% endfor %}
+</tbody></table>
+{% endif %}
+{% if rt.switches %}
+<table class="tbl small"><thead><tr><th>Switch</th><th>Status</th><th>Firmware</th><th>Ports in use</th><th>Slow / half duplex</th><th>PoE</th></tr></thead><tbody>
+{% for s in rt.switches %}{% set ports = s.ports or [] %}{% set up = ports|selectattr('up')|list %}
+  <tr><td>{{ s.name }}{% if s.model %} <span class="muted">{{ s.model }}</span>{% endif %}</td>
+    <td>{% if s.online %}<span class="ok">online</span>{% else %}<span class="bad">{{ s.status }}</span>{% endif %}</td>
+    <td>{{ (s.firmware.split('-v')[1].split(',')[0] if '-v' in s.firmware else s.firmware) or '-' }}</td>
+    <td>{% if ports %}{{ up|length }} of {{ ports|length }}{% else %}-{% endif %}</td>
+    <td>{% set slow = up|rejectattr('infra')|selectattr('speed', 'lt', 1000)|list %}{% set half = up|selectattr('duplex', 'equalto', 'half')|list %}
+      {% if slow or half %}<span class="bad">{{ slow|length }} slow{% if half %}, {{ half|length }} half duplex{% endif %}</span>{% elif ports %}-{% endif %}</td>
+    <td>{% if s.poe_budget and s.poe_used is not none %}{{ s.poe_used|round|int }} of {{ s.poe_budget|round|int }} W{% else %}-{% endif %}</td></tr>
+{% endfor %}</tbody></table>
+{% endif %}
