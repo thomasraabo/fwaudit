@@ -514,8 +514,41 @@ def test_runtime_drops_personal_data():
     blob = json.dumps(rt)
     for secret in ("aa:bb:cc", "laptop-jens", "10.10.30.11", "jens"):
         assert secret not in blob, secret
+    runtime.summarise(Audit(BRANCH).ctxs, rt)
     assert rt["clients"]["total"] == 10 and rt["clients"]["weak"] == 3
     assert rt["clients"]["by_band"] == {"2.4 GHz": 7, "5 GHz": 3}
+
+
+LIVE76 = open(os.path.join(os.path.dirname(__file__), "..", "samples", "sample-runtime-76.json")).read()
+CONF76 = ('#config-version=FG50G5-7.6.9-FW-build3752-260101:opmode=0\n'
+          'config system global\n    set hostname "home"\nend\n'
+          'config wireless-controller vap\n'
+          '    edit "home"\n        set ssid "Home"\n        set local-bridging enable\n        set vlanid 2\n    next\n'
+          '    edit "home-iot"\n        set ssid "Home-IOT"\n        set local-bridging enable\n        set vlanid 100\n    next\n'
+          '    edit "home-mesh"\n        set mesh-backhaul enable\n        set ssid "Home-mesh"\n    next\n'
+          'end\n')
+
+
+def test_runtime_real_fortios76_format():
+    """The shape of real FortiOS 7.6 monitor answers (verified on a live FortiGate 7.6.9)."""
+    rt = runtime.parse(LIVE76)
+    blob = json.dumps(rt)
+    assert "aa:aa:aa" not in blob and "plug-1" not in blob and "laptop-a" not in blob and "10.0.100" not in blob
+    aps = {a["name"]: a for a in rt["aps"]}
+    assert [len(aps[n]["radios"]) for n in ("AP-hall", "AP-office", "AP-garden")] == [3, 2, 2]  # AP radios only
+    assert aps["AP-hall"]["model"] == "FP441K" and aps["AP-garden"]["model"] == "PU431F"
+    assert [r["band"] for r in aps["AP-hall"]["radios"]] == ["2.4 GHz", "5 GHz", "6 GHz"]
+    a = Audit(CONF76, "home.conf", None, rt)
+    c = a.runtime["clients"]
+    assert (c["total"], c["users"], c["iot"], c["mesh"]) == (12, 5, 6, 1)
+    assert c["by_band"] == {"5 GHz": 4, "2.4 GHz": 1}  # '802.11ac-2G' is 2.4 GHz, '802.11a' is 5 GHz
+    assert c["weak"] == 0  # the weak clients are IoT devices, which are not counted
+    ids = {f.check: f for f in a.findings if f.check.startswith("WRT")}
+    assert set(ids) == {"WRT-004", "WRT-006", "WRT-011"}, set(ids)
+    assert ids["WRT-004"].severity == "medium" and "OPEN" in ids["WRT-004"].what  # seen on the wire, not active now
+    assert "AP-garden" in ids["WRT-011"].objects and ids["WRT-011"].severity == "medium"  # 7.0 on a 7.6 FortiGate
+    assert "WRT-003" not in ids  # the 'Home' look-alike is dead and not flagged as fake by FortiOS
+    assert "WRT-008" not in ids and "WRT-007" not in ids
 
 
 def test_runtime_rejects_garbage():

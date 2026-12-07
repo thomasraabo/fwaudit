@@ -5,6 +5,25 @@ and versions follow [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+## [1.4.2] - 2026-12-07
+
+Live data checked against real monitor answers from a FortiGate 7.6.9 with FortiAPs and FortiSwitches.
+
+### Added
+- WRT-011: FortiAPs running an older firmware branch than the FortiGate (e.g. FortiAP 7.0 on FortiOS 7.6).
+- Rogue APs: FortiOS's own fake-AP flag counts as an evil twin; on-wire rogues show security, signal and when they
+  were last seen.
+
+### Fixed
+- Only radios in AP mode are analysed (FortiOS also lists "Monitor", "Virtual Lan AP" and "Not Exist" radios).
+- The AP model is taken from the firmware string, as the monitor API has no model field; the firmware check
+  compared different models before.
+- Band detection reads the suffix first ('802.11ac-2G' is 2.4 GHz, '802.11a' is 5 GHz).
+- Client band and signal figures count user devices only; IoT SSIDs and mesh backhaul links are reported
+  separately, so a house full of 2.4 GHz IoT devices no longer looks like a band steering problem.
+- Rogue APs that FortiOS reports as no longer heard ("dead") do not trigger the evil-twin check; on-wire ones are
+  still reported, as medium, with when they were last seen.
+
 ## [1.4.1] - 2026-12-07
 
 Tuned against real FortiOS 7.4 and 7.6 backups.

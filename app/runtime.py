@@ -9,8 +9,9 @@ Field names differ a little between FortiOS versions, so the parser looks for se
 Personal data (client MAC addresses, IPs, hostnames, user names) is dropped on parsing and never stored.
 """
 import json
+import re
 
-from checks import Finding, ssids
+from checks import Finding, is_iot, ssids
 
 
 class RuntimeError_(ValueError):
@@ -53,14 +54,41 @@ def _num(v):
 
 
 def _band(v):
-    s = str(v or "").lower()
-    if "6g" in s or "6ghz" in s:
-        return "6 GHz"
-    if "5g" in s or "5ghz" in s or "ac" in s.replace("ax-2g", ""):
+    """Band from FortiOS radio types such as '802.11ax-2G', '802.11ac-2G', '802.11be-6G', '802.11a', '11NAHT40PLUS'."""
+    s = str(v or "").lower().replace(" ", "")
+    # an explicit -2g/-5g/-6g suffix wins (note '802.11ac-2G' is 2.4 GHz)
+    for suffix, band in (("6g", "6 GHz"), ("6ghz", "6 GHz"), ("5g", "5 GHz"), ("5ghz", "5 GHz"),
+                         ("2g", "2.4 GHz"), ("2.4ghz", "2.4 GHz"), ("2ghz", "2.4 GHz")):
+        if s.endswith(suffix) or s.endswith("-" + suffix):
+            return band
+    if s in ("802.11a", "11a", "802.11ac", "11ac"):
         return "5 GHz"
-    if "2g" in s or "2.4" in s or s in ("802.11b", "802.11g", "802.11bg"):
+    if s in ("802.11b", "802.11g", "802.11bg", "11b", "11g", "11bg"):
         return "2.4 GHz"
     return None
+
+
+def _model(a):
+    """FortiAP model. The monitor API has no model field; os_version starts with it ('FP441K-v7.6.5-build1105')."""
+    m = _first(a, "model", "platform")
+    if m:
+        return str(m)
+    fw = str(_first(a, "os_version", default=""))
+    if "-v" in fw:
+        return fw.split("-v")[0]
+    return str(_first(a, "serial", default=""))[:6]
+
+
+def _version(fw):
+    """(major, minor, patch) from 'FP441K-v7.6.5-build1105', 'v7.4.3' or '7.2.4'."""
+    m = re.search(r"v?(\d+)\.(\d+)\.(\d+)", str(fw or ""))
+    return tuple(int(x) for x in m.groups()) if m else None
+
+
+def _bool(v):
+    if isinstance(v, bool):
+        return v
+    return str(v).strip().lower() in ("true", "yes", "1", "enable", "enabled")
 
 
 def _band_from_channel(ch):
@@ -88,10 +116,13 @@ def parse(text):
             for r in a.get("radio") or a.get("radios") or []:
                 if not isinstance(r, dict):
                     continue
-                mode = str(_first(r, "mode", "radio_mode", default="")).lower()
-                if "monitor" in mode or "disabled" in mode:
+                # Only radios that serve clients. FortiOS also lists "Monitor", "Virtual Lan AP" and "Not Exist".
+                mode = str(_first(r, "mode", "radio_mode", default="ap")).lower()
+                if mode not in ("ap", "access point", "access-point"):
                     continue
                 ch = _first(r, "oper_chan", "operating_channel", "channel")
+                if ch in (None, "", 0):
+                    continue
                 radios.append({
                     "band": _band(_first(r, "radio_type", "band", "phy_mode")) or _band_from_channel(ch),
                     "channel": ch,
@@ -103,7 +134,7 @@ def parse(text):
             status = str(_first(a, "status", "state", "connection_state", default="")).lower()
             lst.append({
                 "name": str(_first(a, "name", "wtp_id", "serial", default="?")),
-                "model": str(_first(a, "model", "wtp_profile", "os_name", default="")),
+                "model": _model(a),
                 "firmware": str(_first(a, "os_version", "firmware_version", "version", default="")),
                 "online": status in ("connected", "online", "up", "run", "running"),
                 "status": status or "unknown",
@@ -115,23 +146,18 @@ def parse(text):
 
     clients = _results(data.get("wifi_client"))
     if clients is not None:
-        stats = {"total": 0, "by_band": {}, "by_ssid": {}, "weak": 0, "with_signal": 0, "low_snr": 0}
+        # Only what the analysis needs. No MAC, IP, host name, user name or manufacturer is kept.
+        recs = []
         for c in clients:
-            stats["total"] += 1
-            band = _band(_first(c, "band", "radio_type", "phy_mode")) or _band_from_channel(c.get("channel"))
-            if band:
-                stats["by_band"][band] = stats["by_band"].get(band, 0) + 1
-            ssid = str(_first(c, "ssid", "vap_name", default="?"))
-            stats["by_ssid"][ssid] = stats["by_ssid"].get(ssid, 0) + 1
             sig = _num(_first(c, "signal", "rssi", "signal_strength"))
-            if sig is not None and sig < 0:  # dBm; other scales are ignored rather than guessed
-                stats["with_signal"] += 1
-                if sig < -75:
-                    stats["weak"] += 1
-            snr = _num(c.get("snr"))
-            if snr is not None and snr < 20:
-                stats["low_snr"] += 1
-        out["clients"] = stats
+            recs.append({
+                "vap": str(_first(c, "vap_name", "ssid", default="?")),
+                "ssid": str(_first(c, "ssid", "vap_name", default="?")),
+                "band": _band(_first(c, "radio_type", "band", "phy_mode")) or _band_from_channel(c.get("channel")),
+                "signal": sig if sig is not None and sig < 0 else None,  # dBm only; other scales are ignored
+                "snr": _num(c.get("snr")),
+            })
+        out["clients"] = {"records": recs, "total": len(recs)}
 
     rogues = _results(data.get("wifi_rogue_ap"))
     if rogues is not None:
@@ -142,11 +168,13 @@ def parse(text):
                 "ssid": str(_first(r, "ssid", default="")),
                 "bssid": str(_first(r, "bssid", "mac", default="")),
                 "status": status,
-                "on_wire": bool(_first(r, "is_wired", "on_wire", "onwire", default=False)) and
-                str(_first(r, "is_wired", "on_wire", "onwire", default="")).lower() not in ("false", "no", "0"),
+                "on_wire": _bool(_first(r, "is_wired", "onwire", "on_wire", default=False)),
+                "dead": _bool(_first(r, "is_dead", default=False)),  # not heard any more
+                "fake": _bool(_first(r, "is_fake", default=False)),  # FortiOS: fake AP using our SSID/BSSID
                 "signal": _num(_first(r, "signal_strength", "signal", "rssi")),
                 "channel": _first(r, "channel"),
                 "security": str(_first(r, "security_mode", "encryption", "security", default="")),
+                "last_seen": str(_first(r, "last_seen", default="")),
             })
         out["rogues"] = lst
 
@@ -169,6 +197,36 @@ def parse(text):
     return out
 
 
+IOT_NAME = re.compile(r"iot|sensor|camera|cctv|printer|scanner", re.I)
+
+
+def summarise(ctxs, rt):
+    """Client statistics, split into users, IoT and mesh using the configuration. Drops the per-client records.
+    Band and signal figures only count users: IoT devices are often 2.4 GHz only, and mesh 'clients' are APs."""
+    if not rt or not rt.get("clients") or "records" not in rt["clients"]:
+        return rt
+    mesh = {v.name for c in ctxs for v in c.cfg_edits("wireless-controller vap") if v.get("mesh-backhaul") == "enable"}
+    iot = {v.name for c in ctxs for v in ssids(c) if is_iot(v)}
+    recs = rt["clients"].pop("records")
+    users = [r for r in recs if r["vap"] not in mesh and r["vap"] not in iot and not IOT_NAME.search(r["vap"])]
+    s = {"total": len(recs), "users": len(users), "mesh": sum(1 for r in recs if r["vap"] in mesh),
+         "iot": len(recs) - len(users) - sum(1 for r in recs if r["vap"] in mesh),
+         "by_ssid": {}, "by_band": {}, "weak": 0, "with_signal": 0, "low_snr": 0}
+    for r in recs:
+        if r["vap"] not in mesh:
+            s["by_ssid"][r["ssid"]] = s["by_ssid"].get(r["ssid"], 0) + 1
+    for r in users:
+        if r["band"]:
+            s["by_band"][r["band"]] = s["by_band"].get(r["band"], 0) + 1
+        if r["signal"] is not None:
+            s["with_signal"] += 1
+            s["weak"] += r["signal"] < -75
+        if r["snr"] is not None and r["snr"] < 20:
+            s["low_snr"] += 1
+    rt["clients"] = s
+    return rt
+
+
 def has_wifi(rt):
     return bool(rt) and any(rt.get(k) is not None for k in ("aps", "clients", "rogues"))
 
@@ -177,11 +235,12 @@ def has_switch(rt):
     return bool(rt) and rt.get("switches") is not None
 
 
-def check(ctxs, rt):
-    """Findings from the live data."""
+def check(ctxs, rt, fortios=None):
+    """Findings from the live data. fortios is the FortiGate's version ('7.6.9'), for the AP firmware check."""
     out = []
     if not rt:
         return out
+    summarise(ctxs, rt)
     ctx = ctxs[0]
     our_ssids = {v.get("ssid") or v.name for c in ctxs for v in ssids(c)}
     aps = rt.get("aps") or []
@@ -208,8 +267,26 @@ def check(ctxs, rt):
             "lack security fixes.",
             "Upgrade all APs of a model to the same recommended FortiAP firmware (check the FortiOS compatibility "
             "matrix).", ["e"], "Wi-Fi: consistent, current AP firmware", sorted(mixed), "", "manual", ctx, "wrt-fw"))
+    # AP firmware behind the FortiGate's release (FortiAP releases follow FortiOS: 7.6 with 7.6, and so on)
+    fgt = _version(fortios)
+    if fgt:
+        behind = [a for a in aps if _version(a["firmware"]) and _version(a["firmware"])[:2] < fgt[:2]]
+        if behind:
+            far = any(fgt[1] - _version(a["firmware"])[1] >= 4 or _version(a["firmware"])[0] < fgt[0] for a in behind)
+            out.append(Finding(
+                "WRT-011", "medium" if far else "low", "Wi-Fi",
+                f"{len(behind)} FortiAPs run older firmware than the FortiGate ({fgt[0]}.{fgt[1]})",
+                ", ".join(f"{a['name']} ({a['model']} {'.'.join(map(str, _version(a['firmware'])))})"
+                          for a in behind[:15]) + f" on a FortiGate with FortiOS {fortios}.",
+                "Older AP firmware misses security fixes and newer features (e.g. WPA3 and 802.11be improvements), "
+                "and very old branches may soon or already be out of support for the AP model.",
+                "Upgrade the APs to the firmware branch that matches FortiOS (see the FortiAP/FortiOS compatibility "
+                "matrix), or to the latest supported release for models that cannot run it.", ["e"],
+                "Wi-Fi: AP firmware matches FortiOS", [a["name"] for a in behind], "", "manual", ctx, "wrt-fwold"))
     rogues = rt.get("rogues") or []
-    twins = [r for r in rogues if r["ssid"] and r["ssid"] in our_ssids and r["status"] not in ("accepted", "suppressed")]
+    # Evil twin: an active AP with one of our SSIDs that is not ours, or one FortiOS itself flags as fake
+    twins = [r for r in rogues if r["status"] not in ("accepted", "suppressed") and
+             (r.get("fake") or (r["ssid"] and r["ssid"] in our_ssids and not r.get("dead")))]
     if twins:
         out.append(Finding(
             "WRT-003", "high", "Wi-Fi", f"{len(twins)} foreign access points broadcast your SSIDs (possible evil twin)",
@@ -223,14 +300,27 @@ def check(ctxs, rt):
             [f"{r['ssid']} {r['bssid']} (ch {r['channel']})" for r in twins[:20]], "", "manual", ctx, "wrt-twin"))
     wired = [r for r in rogues if r["on_wire"] and r["status"] not in ("accepted", "suppressed")]
     if wired:
+        active = [r for r in wired if not r.get("dead")]
+        open_ = [r for r in wired if r["security"].strip().lower() in ("open", "none", "")]
+
+        def desc(r):
+            return (f"{r['ssid'] or '(hidden)'} {r['bssid']} · {r['security'] or 'unknown security'}"
+                    + (f" · {r['signal']:.0f} dBm" if r["signal"] is not None else "")
+                    + (f" · last seen {r['last_seen']}" if r.get("dead") and r.get("last_seen") else ""))
         out.append(Finding(
-            "WRT-004", "high", "Wi-Fi", f"{len(wired)} unauthorised access points are connected to your network",
-            "The FortiGate sees these unknown access points on the wired network (on-wire rogue).",
-            "Someone has plugged a Wi-Fi access point or router into the network, creating a back door that bypasses "
-            "your Wi-Fi security and NAC.",
-            "Find the switch port (MAC address table) and remove the device. Enable 802.1X/NAC on access ports to "
-            "stop this.", ["i"], "Wi-Fi: no unauthorised APs on the network",
-            [f"{r['ssid'] or '(hidden)'} {r['bssid']}" for r in wired[:20]], "", "manual", ctx, "wrt-wired"))
+            "WRT-004", "high" if active else "medium", "Wi-Fi",
+            f"{len(wired)} unauthorised access points seen on your wired network" +
+            ("" if active else " (not active right now)"),
+            "The FortiGate has seen these unknown access points on the wired network (on-wire rogue)" +
+            (f"; {len(open_)} of them without encryption" if open_ else "") + ": " +
+            "; ".join(desc(r) for r in wired[:10]) + ".",
+            "A device with its own Wi-Fi is plugged into the network (often a printer, IoT gadget in setup mode, a "
+            "travel router or a phone hotspot bridged to a PC). It is a back door that bypasses your Wi-Fi "
+            "security and NAC, especially when it is open.",
+            "Find the device (strong signal means close to an AP; the switch MAC table shows the port), switch off "
+            "its Wi-Fi or remove it, and classify it as accepted if it is legitimate. Enable 802.1X/NAC on access "
+            "ports to stop this.", ["i"], "Wi-Fi: no unauthorised APs on the network",
+            [desc(r) for r in wired[:20]], "", "manual", ctx, "wrt-wired"))
     busy = [(a, r) for a in aps for r in a["radios"] if r["util"] is not None and r["util"] >= 70]
     if busy:
         out.append(Finding(
@@ -279,18 +369,21 @@ def check(ctxs, rt):
     if cl and cl["with_signal"] >= 10 and cl["weak"] / cl["with_signal"] >= 0.2:
         out.append(Finding(
             "WRT-007", "medium", "Wi-Fi",
-            f"{round(100 * cl['weak'] / cl['with_signal'])} % of clients have a weak signal",
-            f"{cl['weak']} of {cl['with_signal']} connected clients are below -75 dBm.",
+            f"{round(100 * cl['weak'] / cl['with_signal'])} % of user devices have a weak signal",
+            f"{cl['weak']} of {cl['with_signal']} connected user devices are below -75 dBm "
+            "(IoT devices and mesh links are not counted).",
             "Clients with a weak signal are slow, drop out and use more airtime, which slows down the whole cell. "
             "It points to coverage gaps or clients that do not roam.",
             "Do a site survey of the weak areas, add or move APs, and enable 802.11k/v/r for better roaming.", ["c"],
             "Wi-Fi: coverage and roaming", [], "", "manual", ctx, "wrt-weak"))
-    if cl and cl["total"] >= 10:
+    users_banded = sum(cl["by_band"].values()) if cl else 0
+    if cl and users_banded >= 10:
         b24 = cl["by_band"].get("2.4 GHz", 0)
-        if b24 / cl["total"] > 0.5:
+        if b24 / users_banded > 0.5:
             out.append(Finding(
-                "WRT-008", "low", "Wi-Fi", f"{round(100 * b24 / cl['total'])} % of clients use 2.4 GHz",
-                f"{b24} of {cl['total']} clients are connected on 2.4 GHz.",
+                "WRT-008", "low", "Wi-Fi", f"{round(100 * b24 / users_banded)} % of user devices use 2.4 GHz",
+                f"{b24} of {users_banded} user devices are connected on 2.4 GHz (IoT devices and mesh links are "
+                "not counted).",
                 "2.4 GHz is slower and more crowded. Modern devices should normally be on 5 or 6 GHz.",
                 "Enable band steering (frequency handoff) and consider limiting which SSIDs are offered on 2.4 GHz.",
                 ["c"], "Wi-Fi: band steering", [], "", "manual", ctx, "wrt-24"))

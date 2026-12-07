@@ -23,14 +23,17 @@
   <div>
   {% if rt.clients %}
     {% set c = rt.clients %}
-    <p class="small"><b>Wi-Fi clients:</b> {{ c.total }}{% if c.with_signal %} · {{ c.weak }} with weak signal (below -75 dBm){% endif %}</p>
-    <p class="small">By band: {% for b, n in c.by_band|dictsort %}{{ b }} {{ n }}{% if not loop.last %} · {% endif %}{% else %}-{% endfor %}</p>
+    <p class="small"><b>Wi-Fi clients:</b> {{ c.total }}{% if c.users is defined %} ({{ c.users }} user devices, {{ c.iot }} IoT{% if c.mesh %}, {{ c.mesh }} mesh links{% endif %}){% endif %}</p>
+    <p class="small">User devices by band: {% for b, n in c.by_band|dictsort %}{{ b }} {{ n }}{% if not loop.last %} · {% endif %}{% else %}-{% endfor %}{% if c.with_signal %} · {{ c.weak }} with weak signal (below -75 dBm){% endif %}</p>
     <p class="small">By SSID: {% for s, n in c.by_ssid|dictsort %}{{ s }} {{ n }}{% if not loop.last %} · {% endif %}{% endfor %}</p>
   {% endif %}
   {% if rt.rogues is not none %}
     {% set unknown = rt.rogues|rejectattr('status', 'in', ['accepted', 'suppressed'])|list %}
-    <p class="small"><b>Other access points heard:</b> {{ rt.rogues|length }} ({{ unknown|length }} not classified as accepted)
-      {% set wired = unknown|selectattr('on_wire')|list %}{% if wired %} · <span class="bad">{{ wired|length }} on your wired network</span>{% endif %}</p>
+    {% set active = rt.rogues|rejectattr('dead')|list %}
+    <p class="small"><b>Other access points heard:</b> {{ rt.rogues|length }} ({{ active|length }} active now,
+      {{ unknown|length }} not classified as accepted)
+      {% set wired = unknown|selectattr('on_wire')|list %}{% if wired %} · <span class="bad">{{ wired|length }} seen on your wired network</span>{% endif %}
+      {% set fakes = unknown|selectattr('fake')|list %}{% if fakes %} · <span class="bad">{{ fakes|length }} flagged as fake by FortiOS</span>{% endif %}</p>
   {% endif %}
   <p class="hint">Client MAC addresses, IP addresses, host names and user names are not stored or shown.</p>
   </div>

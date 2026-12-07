@@ -1,0 +1,55 @@
+{
+  "collector": "fwaudit-test",
+  "collected": "2026-12-07 21:11",
+  "wifi_managed_ap": {"http_method": "GET", "status": "success", "version": "v7.6.9", "build": 3752, "results": [
+    {"name": "AP-hall", "serial": "FP441KTF00000001", "status": "connected", "state": "authorized",
+     "connection_state": "Connected", "clients": 9, "os_version": "FP441K-v7.6.5-build1105",
+     "health": {"general": {"overall": {"value": 0, "severity": "good"}}},
+     "radio": [
+       {"radio_id": 1, "mode": "AP", "radio_type": "802.11ax-2G", "oper_chan": 1, "client_count": 5,
+        "channel_utilization_percent": 25, "noise_floor": -95, "interfering_aps": 0, "detected_rogue_aps": 0},
+       {"radio_id": 2, "mode": "AP", "radio_type": "802.11be-5G", "oper_chan": 36, "client_count": 4,
+        "channel_utilization_percent": 5, "noise_floor": -97},
+       {"radio_id": 3, "mode": "AP", "radio_type": "802.11be-6G", "oper_chan": 5, "client_count": 0,
+        "channel_utilization_percent": 0, "noise_floor": -96},
+       {"radio_id": 4, "mode": "Virtual Lan AP", "radio_type": "unknown"},
+       {"radio_id": 5, "mode": "Not Exist", "radio_type": "unknown"}]},
+    {"name": "AP-office", "serial": "FP231FTF00000001", "status": "connected", "state": "authorized", "clients": 3,
+     "os_version": "FP231F-v7.6.5-build1105",
+     "radio": [
+       {"radio_id": 1, "mode": "AP", "radio_type": "802.11ax-2G", "oper_chan": 9, "client_count": 1,
+        "channel_utilization_percent": 12, "noise_floor": -95},
+       {"radio_id": 2, "mode": "AP", "radio_type": "802.11ax-5G", "oper_chan": 149, "client_count": 2,
+        "channel_utilization_percent": 4, "noise_floor": -95},
+       {"radio_id": 3, "mode": "Monitor", "radio_type": "unknown", "detected_rogue_aps": 30}]},
+    {"name": "AP-garden", "serial": "PU431FTF00000001", "status": "connected", "state": "authorized", "clients": 2,
+     "os_version": "PU431F-v7.0.6-build0159",
+     "radio": [
+       {"radio_id": 1, "mode": "AP", "radio_type": "802.11ax-5G", "oper_chan": 52, "client_count": 2,
+        "channel_utilization_percent": 30, "noise_floor": -94},
+       {"radio_id": 3, "mode": "AP", "radio_type": "802.11n-2G", "oper_chan": 6, "client_count": 0,
+        "channel_utilization_percent": 18, "noise_floor": -94}]}]},
+  "wifi_client": {"http_method": "GET", "status": "success", "results": [
+    {"vap_name": "home-iot", "ssid": "Home-IOT", "radio_type": "802.11n-2G", "signal": -70, "snr": 25, "mac": "aa:aa:aa:00:00:01", "ip": "10.0.100.11", "host": "plug-1", "manufacturer": "X"},
+    {"vap_name": "home-iot", "ssid": "Home-IOT", "radio_type": "802.11n-2G", "signal": -78, "snr": 17},
+    {"vap_name": "home-iot", "ssid": "Home-IOT", "radio_type": "802.11n-2G", "signal": -80, "snr": 15},
+    {"vap_name": "home-iot", "ssid": "Home-IOT", "radio_type": "802.11n-2G", "signal": -66, "snr": 29},
+    {"vap_name": "home-iot", "ssid": "Home-IOT", "radio_type": "802.11n-2G", "signal": -60, "snr": 35},
+    {"vap_name": "home-iot", "ssid": "Home-IOT", "radio_type": "802.11n-2G", "signal": -79, "snr": 16},
+    {"vap_name": "home-mesh", "ssid": "Home-mesh", "radio_type": "802.11ax-5G", "signal": -67, "snr": 30},
+    {"vap_name": "home", "ssid": "Home", "radio_type": "802.11ax-5G", "signal": -50, "snr": 45, "host": "laptop-a"},
+    {"vap_name": "home", "ssid": "Home", "radio_type": "802.11ac-2G", "signal": -62, "snr": 33},
+    {"vap_name": "home", "ssid": "Home", "radio_type": "802.11a", "channel": 36, "signal": -58, "snr": 37},
+    {"vap_name": "home", "ssid": "Home", "radio_type": "802.11be-5G", "signal": -45, "snr": 50},
+    {"vap_name": "home", "ssid": "Home", "radio_type": "802.11ax-5G", "signal": -55, "snr": 40}]},
+  "wifi_rogue_ap": {"http_method": "GET", "status": "success", "results": [
+    {"status": "unclassified", "is_dead": true, "is_wired": true, "onwire": true, "is_fake": false,
+     "ssid": "Setup-1234", "mac": "02:00:00:00:00:01", "security_mode": "OPEN", "signal_strength": -31,
+     "channel": 1, "last_seen": "2026-12-07 21:01:11"},
+    {"status": "unclassified", "is_dead": true, "is_wired": false, "is_fake": false, "ssid": "Home",
+     "mac": "02:00:00:00:00:02", "security_mode": "WPA2 Personal", "signal_strength": -88, "channel": 6},
+    {"status": "unclassified", "is_dead": false, "is_wired": false, "is_fake": false, "ssid": "Neighbour-5G",
+     "mac": "02:00:00:00:00:03", "security_mode": "WPA2 Personal", "signal_strength": -85, "channel": 44}]},
+  "switch_status": {"http_method": "GET", "status": "success", "results": [
+    {"switch-id": "Switch-48", "status": "Connected", "state": "Authorized", "os_version": "S124FP-v8.0.0-build047"}]}
+}

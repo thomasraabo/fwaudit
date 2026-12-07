@@ -134,7 +134,8 @@ def build_context(audit, strict=False):
             "radios": [{"band": r["band"], "channel": r["channel"], "util": r["util"], "clients": r["clients"],
                         "noise": r["noise"]} for a in aps for r in a["radios"]][:200],
             "clients": None if not rt.get("clients") else {
-                k: rt["clients"][k] for k in ("total", "by_band", "weak", "with_signal", "low_snr")},
+                k: rt["clients"].get(k) for k in ("total", "users", "iot", "mesh", "by_band", "weak", "with_signal",
+                                                  "low_snr")},
             "rogue_aps": None if rt.get("rogues") is None else {
                 "total": len(rt["rogues"]),
                 "unclassified": sum(1 for r in rt["rogues"] if r["status"] not in ("accepted", "suppressed")),

@@ -22,7 +22,7 @@ class Audit:
             import hitcounts
             findings += hitcounts.check_hits(self.ctxs, hits)
         if runtime_data:
-            findings += runtime.check(self.ctxs, runtime_data)
+            findings += runtime.check(self.ctxs, runtime_data, self.info.get("version"))
         self.findings = sorted(findings, key=lambda f: (SEVERITIES.index(f.severity), f.check))
         self.overview = overview.build(self.root, self.header, self.info, self.ctxs)
         self.features = features(self.ctxs)
