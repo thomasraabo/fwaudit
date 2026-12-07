@@ -19,6 +19,25 @@
     }, function () { copy.textContent = 'Copy failed'; });
   });
 
+  // Foldable categories: expand/collapse all, and open the category when jumping to a finding (e.g. from "Fix first")
+  document.querySelectorAll('[data-fold]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var open = b.dataset.fold === 'open', sec = b.closest('section');
+      sec.querySelectorAll('details.catgroup').forEach(function (d) { d.open = open; });
+    });
+  });
+  function reveal(hash) {
+    if (!hash || hash.length < 2) return;
+    var el = document.getElementById(hash.slice(1));
+    if (!el) return;
+    for (var p = el; p; p = p.parentElement) { if (p.tagName === 'DETAILS') p.open = true; }
+    el.scrollIntoView({ block: 'start' });
+  }
+  document.querySelectorAll('a[href^="#f-"]').forEach(function (a) {
+    a.addEventListener('click', function (e) { e.preventDefault(); history.replaceState(null, '', a.getAttribute('href')); reveal(a.getAttribute('href')); });
+  });
+  if (location.hash.indexOf('#f-') === 0) reveal(location.hash);
+
   var form = document.getElementById('rf');
   if (!form) return;
   var rid = form.dataset.rid, key = 'fwaudit:' + rid;

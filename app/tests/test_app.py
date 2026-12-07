@@ -58,6 +58,21 @@ def test_upload_and_report(c):
         assert f"/r/{rid}/view/{k}" in t
 
 
+def test_findings_and_checklist_fold_by_category(c):
+    rid = upload(c)
+    t = c.get(f"/r/{rid}").text
+    findings = t.split('id="findings"')[1].split('id="checklist"')[0]
+    groups = re.findall(r'<details class="catgroup"\s*>', findings)
+    assert groups and len(groups) == findings.count('class="catgroup"')  # all closed in the web view
+    assert '<span class="catname">Administration</span>' in findings and 'data-fold="open"' in findings
+    checklist = t.split('id="checklist"')[1]
+    assert re.findall(r'<details class="catgroup"\s*>', checklist) and "passed</span>" in checklist
+    # Rule base comes before Administration in both, like the category order of the findings
+    assert checklist.index("Rule base") < checklist.index("Administration")
+    e = c.post(f"/r/{rid}/export/report", data={"sel": []}).get_data(as_text=True)
+    assert e.count('class="catgroup" open') == e.count('class="catgroup"')  # export shows everything
+
+
 def test_upload_errors(c):
     r = c.post("/upload", data={}, content_type="multipart/form-data")
     assert r.status_code == 400 and "Choose a configuration file" in r.text

@@ -236,12 +236,17 @@
   </details>
 </section>
 
-<section>
-  <h2>Findings</h2>
+<section id="findings">
+  <h2 class="withtools">Findings
+    {% if not export %}<span class="foldtools"><button class="btn small" type="button" data-fold="open">Expand all</button>
+      <button class="btn small" type="button" data-fold="close">Collapse all</button></span>{% endif %}</h2>
   {% if not export %}<p class="hint">Select which fixes go into the script and config, and set a status and note per finding.
-    "Accepted risk" and "Not applicable" are included in the report with the justification, but not in the changes.</p>{% endif %}
+    "Accepted risk" and "Not applicable" are included in the report with the justification, but not in the changes.
+    Click a category to open it.</p>{% endif %}
   {% for cat, fs in cats %}
-  <h3 class="cat">{{ cat }}</h3>
+  <details class="catgroup" {% if export %}open{% endif %}>
+  <summary class="cat"><span class="catname">{{ cat }}</span>
+    <span class="catcounts">{% for s in SEVERITIES %}{% set n = fs|selectattr('severity', 'equalto', s)|list|length %}{% if n %}<span class="badge sev-{{ s }}">{{ n }} {{ SEV_LABEL[s] }}</span>{% endif %}{% endfor %}</span></summary>
   {% for f in fs %}
   {% set fst = st.get(f.fp, 'open') %}
   <details class="finding sev-{{ f.severity }}" id="f-{{ f.fp }}" {% if export or f.severity in ('critical','high') %}open{% endif %}>
@@ -270,18 +275,31 @@
     </div>
   </details>
   {% endfor %}
+  </details>
   {% endfor %}
 </section>
 
-<section class="card">
+<section class="card" id="checklist">
   <h2>Best practice checklist</h2>
-  <p class="hint">Checks based on Fortinet's hardening recommendations and the CIS FortiGate Benchmark.</p>
-  <table class="tbl small checklist"><tbody>
-  {% for r in a.results %}
-    <tr class="r-{{ r.status }}"><td>{{ {'pass': '✔', 'fail': '✖', 'info': 'ⓘ', 'skip': '–'}[r.status] }}</td><td>{{ r.id }}</td><td>{{ r.title }}</td>
-      <td class="muted">{{ r.category }}</td><td>{% if r.worst %}<span class="badge sev-{{ r.worst }}">{{ SEV_LABEL[r.worst] }}</span>{% elif r.status == 'skip' %}<span class="muted">not in use · {{ r.note or 'not tested' }}</span>{% endif %}</td></tr>
+  <p class="hint">Checks based on Fortinet's hardening recommendations and the CIS FortiGate Benchmark.
+    {{ a.results|selectattr('status', 'equalto', 'pass')|list|length }} passed,
+    {{ a.results|selectattr('status', 'equalto', 'fail')|list|length }} failed,
+    {{ a.results|selectattr('status', 'equalto', 'skip')|list|length }} not in use or not tested.</p>
+  {% for cat, rs in checklist %}
+  {% set fails = rs|selectattr('status', 'equalto', 'fail')|list|length %}
+  <details class="catgroup" {% if export %}open{% endif %}>
+    <summary class="cat"><span class="catname">{{ cat }}</span>
+      <span class="catcounts"><span class="pill ok">{{ rs|selectattr('status', 'equalto', 'pass')|list|length }} passed</span>
+        {% if fails %}<span class="pill bad">{{ fails }} failed</span>{% endif %}
+        {% set skips = rs|selectattr('status', 'equalto', 'skip')|list|length %}{% if skips %}<span class="pill">{{ skips }} not in use</span>{% endif %}</span></summary>
+    <table class="tbl small checklist"><tbody>
+    {% for r in rs %}
+      <tr class="r-{{ r.status }}"><td>{{ {'pass': '✔', 'fail': '✖', 'info': 'ⓘ', 'skip': '–'}[r.status] }}</td><td>{{ r.id }}</td><td>{{ r.title }}</td>
+        <td>{% if r.worst %}<span class="badge sev-{{ r.worst }}">{{ SEV_LABEL[r.worst] }}</span>{% elif r.status == 'skip' %}<span class="muted">not in use · {{ r.note or 'not tested' }}</span>{% endif %}</td></tr>
+    {% endfor %}
+    </tbody></table>
+  </details>
   {% endfor %}
-  </tbody></table>
 </section>
 
 <section class="card small">

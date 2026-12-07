@@ -24,7 +24,7 @@ from fortiparse import ParseError
 from hitcounts import HitError, parse_hits
 from nis2 import AREAS, SEV_LABEL, SEVERITIES
 
-VERSION = "1.5.1"
+VERSION = "1.5.2"
 STORE_TTL = int(os.environ.get("STORE_TTL", "3600"))
 MAX_UPLOAD = 15 * 1024 * 1024
 DATA_DIR = os.environ.get("DATA_DIR", "/data")
@@ -258,6 +258,8 @@ def _ctx(rid, e, export=False):
     from checks import CATEGORIES
     return dict(rid=rid, a=a, meta=e["meta"], cmp=e["compare"], ai_result=e["ai"], counts=a.counts(),
                 top=a.top(), cats=[(c, cats[c]) for c in CATEGORIES if c in cats], export=export,
+                checklist=[(c, [r for r in a.results if r["category"] == c]) for c in CATEGORIES
+                           if any(r["category"] == c for r in a.results)],
                 state=e.get("state", {}), today=datetime.date.today().isoformat(),
                 today_long=long_date(datetime.date.today()),
                 expires=int((e["created"] + STORE_TTL - time.time()) // 60))

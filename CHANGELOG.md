@@ -5,6 +5,14 @@ and versions follow [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+## [1.5.2] - 2026-12-07
+
+### Changed
+- Findings and the best practice checklist are grouped in foldable categories, closed by default in the web view.
+  Each category heading shows its findings per severity (or passed/failed checks). "Expand all" / "Collapse all"
+  buttons; links from "Fix first" open the right category. Exported HTML/PDF reports show everything unfolded.
+- The checklist uses the same category order as the findings.
+
 ## [1.5.1] - 2026-12-07
 
 ### Fixed
